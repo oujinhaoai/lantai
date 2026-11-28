@@ -28,6 +28,7 @@ import (
 type IdentityService interface {
 	httpauth.Authenticator
 	ExchangeToken(context.Context, string, identity.SessionRequest) (identity.IssuedSession, error)
+	ContinueToken(context.Context, string, ids.ID, int64, string) (identity.ContinuedSession, error)
 	Login(context.Context, identity.LoginRequest) (identity.IssuedSession, error)
 	WhoAmI(context.Context, authz.Context) (identity.Identity, error)
 	EndSession(context.Context, authz.Context, ids.ID) error
@@ -64,6 +65,7 @@ type StorageService interface {
 
 type QueryService interface {
 	Search(context.Context, query.SearchRequest) (query.Page, error)
+	Candidates(context.Context, query.CandidateRequest) (query.CandidatePage, error)
 }
 
 // OperationReader must filter receipt ownership and every reference against

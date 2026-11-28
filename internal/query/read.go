@@ -106,58 +106,68 @@ func cleanFilter(f Filter) (Filter, error) {
 // visible 从权威登记得项目，再查当前身份和来源。索引中的项目/版本字段只
 // 用于定位，不能代替最终检查。拒绝不返回对象存在性或隐藏来源的数量。
 func (s *Service) visible(ctx context.Context, who authz.Context, asset, version ids.ID, includeArchived ...bool) (bool, error) {
+	_, ok, err := s.visibleProjection(ctx, who, asset, version, includeArchived...)
+	return ok, err
+}
+
+// visibleProjection returns the same current, authority-checked description
+// used for the personal sensitivity decision, never an index-only document.
+func (s *Service) visibleProjection(ctx context.Context, who authz.Context, asset, version ids.ID, includeArchived ...bool) (catalog.AssetInfo, bool, error) {
 	v, err := s.reader.Version(ctx, asset, version)
 	if errcode.CodeOf(err) == errcode.NotFound {
-		return false, nil
+		return catalog.AssetInfo{}, false, nil
 	}
 	if err != nil {
-		return false, err
+		return catalog.AssetInfo{}, false, err
 	}
 	d, err := s.authz.Authorize(ctx, who, catalog.ActionRead, authz.Resource{ProjectID: v.ProjectID, Kind: "asset", ID: asset})
 	if err != nil {
-		return false, err
+		return catalog.AssetInfo{}, false, err
 	}
 	if !d.Allowed {
 		switch d.Code {
 		case errcode.AuthRequired, errcode.TokenExpired, errcode.TokenRevoked:
-			return false, d.Err()
+			return catalog.AssetInfo{}, false, d.Err()
 		}
-		return false, nil
+		return catalog.AssetInfo{}, false, nil
 	}
 	if controls, ok := s.reader.(commit.Controls); ok {
 		err := controls.CheckVersionSearch(ctx, asset, version, len(includeArchived) > 0 && includeArchived[0])
 		if hidden(err) {
-			return false, nil
+			return catalog.AssetInfo{}, false, nil
 		}
 		if err != nil {
-			return false, err
+			return catalog.AssetInfo{}, false, err
 		}
 	}
 	a, err := s.catalog.ReadProjection(ctx, asset)
 	if errcode.CodeOf(err) == errcode.NotFound {
-		return false, nil
+		return catalog.AssetInfo{}, false, nil
 	}
 	if err != nil {
-		return false, err
+		return catalog.AssetInfo{}, false, err
 	}
 	if a.Description.Sensitivity == "personal" {
 		p, err := s.authz.Authorize(ctx, who, authz.Action("personal.read"), authz.Resource{ProjectID: v.ProjectID, Kind: "asset", ID: asset})
 		if err != nil {
-			return false, err
+			return catalog.AssetInfo{}, false, err
 		}
 		if !p.Allowed {
 			switch p.Code {
 			case errcode.AuthRequired, errcode.TokenExpired, errcode.TokenRevoked:
-				return false, p.Err()
+				return catalog.AssetInfo{}, false, p.Err()
 			}
-			return false, nil
+			return catalog.AssetInfo{}, false, nil
 		}
 	}
 	r, err := s.rights.EvaluateUse(ctx, who, v.Ref(s.instance), authz.PurposeArchiveReview)
 	if err != nil {
-		return false, err
+		return catalog.AssetInfo{}, false, err
 	}
-	return r.Allowed, nil
+	if !r.Allowed {
+		return catalog.AssetInfo{}, false, nil
+	}
+	return a, true, nil
 }
 
 // Search 在 security_guard 共享锁内组装响应；已完成的撤权使新读取立即过滤。

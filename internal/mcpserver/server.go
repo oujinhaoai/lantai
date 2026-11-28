@@ -416,6 +416,29 @@ func (a *adapter) readTools(has func(string) bool) {
 			return r, nil, err
 		})
 	}
+	if has("asset_candidates") {
+		mcp.AddTool(a.s, &mcp.Tool{Name: "resource_candidates", Description: "Discover at most 20 current-authorized same-project asset candidates. terms matches all literal words; similar uses local character n-grams, not semantic embeddings. Pass query or a same-project similar_to asset in similar mode; tags are exact AND. Check complete/truncated and projection state; verify exact version before any use.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, _ *mcp.CallToolRequest, in struct {
+			ProjectID string   `json:"project_id"`
+			Mode      string   `json:"mode"`
+			Query     string   `json:"query,omitempty"`
+			SimilarTo string   `json:"similar_to,omitempty"`
+			AssetType string   `json:"asset_type,omitempty"`
+			Tags      []string `json:"tags,omitempty"`
+			Limit     int      `json:"limit,omitempty"`
+		}) (*mcp.CallToolResult, any, error) {
+			if in.Limit == 0 {
+				in.Limit = 20
+			}
+			q, err := client.CandidateSearchQuery(client.AssetFilter{ProjectID: in.ProjectID, Text: in.Query, AssetType: in.AssetType, Tags: in.Tags}, in.Mode, in.SimilarTo, in.Limit)
+			if err != nil {
+				return readError("invalid bounded candidate search")
+			}
+			out, err := a.c.Do(ctx, http.MethodGet, "/api/v1/search/candidates?"+q.Encode(), nil, client.Options{})
+			r, err := toolResult(out, err)
+			return r, nil, err
+		})
+	}
+
 	for _, t := range []struct {
 		name, path, cap string
 		single          bool

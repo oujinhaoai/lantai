@@ -32,6 +32,25 @@ lantai session end --server https://gateway.example --session-file session.json
 
 `login` 和 `session exchange` 可用 `--input session-options.json` 显式给出 `scopes`、`projects`、`ttl_seconds`、`purpose`、`model`。服务端决定最终会话范围。token 保存到明确指定的私有文件，stdout 不返回 token 或 CSRF token。`session end` 撤销后清空指定文件中的 token。
 
+### 普通 Agent 会话状态与短会话续接
+
+`session status --session-file session.json` 仅读取选定的私有会话文件（不使用环境中的其他 bearer），通过 `whoami` 核对服务端当前状态。输出 `status`、`source`、非秘密会话 ID、原 scopes/projects、会话与长期凭据各自的到期时间。服务端拒绝或不可达时会标为 rejected/expired/revoked/unknown，保留的本地资料仅为缓存；本机时钟计算的 expiring/elapsed 提示不是授权结论。旧版没有元数据的文件在仍能认证时可读取实时状态；已过期且无法确定原 ID 时不得猜测。
+
+正常项目内 Agent 已经通过真人批准获得长期凭据后，可在其剩余有效期内显式续接原普通 CLI 会话（也可在自然到期后执行）：
+
+```sh
+lantai session status --server https://gateway.example --session-file session.json
+# PREVIOUS_SESSION_ID 为上一步的实际 session_id，原键应由调用者保存。
+lantai session continue --server https://gateway.example --session-file session.json \
+  --token-file token.txt --id PREVIOUS_SESSION_ID --ttl-seconds 900 --idempotency-key ORIGINAL_KEY
+```
+
+只有原凭据和原明确项目范围匹配才允许，无 scope/project 覆盖，不使用环境里的长期凭据，不续接人的、委托、子会话、已结束/明确撤销或旧恢复代次会话。有效期取请求（1–3600 秒）、原会话时长、实例上限及凭据剩余时间的最小值；新会话独立计配额，不改变原会话、凭据或批准时限，不静默结束仍在执行任务的原会话。权限仍按当前角色、撤权和权利限制核对。
+
+续接先在选定的私有会话文件保存原 ID、TTL、原键（同一文件上的续接串行），再发出请求。收到新 token 后核对服务端会话 ID 并原子保存；stdout 只有非秘密会话描述、operation ID、replayed、local_status。响应丢失时复用同一文件、ID、TTL 与键；若原结果已保存且仍有效，返回 `saved`；否则 `needs_reconciliation`，服务器不会重发 token 或再次签发。保留旧文件及待对账信息，不以新键盲试。若不得不另行换会话，先按原回执核对已签发的会话及当前授权，交由有权人员按现有策略处理。不并行用 login/setup/end/exchange 改写同一个会话文件。
+
+这仅改善正常 Agent 接棒和短会话恢复；不会把人的密码/TOTP/会话/HumanGrant 交给 Agent，也不完成设计中的跨主体敏感动作接棒。真人必须通过既有独立的目标绑定审批和本人会话完成敏感操作。
+
 ## 命令与稳定输出
 
 参数位于命令/子命令之后；公共参数可放在其余参数前后。所有成功输出均为一行 JSON；`--json` 显式声明这一默认行为。服务端结构化错误写 stderr，保留 `code`、`retryable`、`recovery_action`、`request_id`、`operation_id` 等；不打印网络错误中的 URL。输出删除 token、口令、一次性秘密和临时传输 URL，错误文本中的签名 URL 与请求凭据也会脱敏。调用者应按机器字段处理错误，不解析消息文字。
@@ -133,6 +152,18 @@ CLI 的 `push` / `commit` 保留 stdout 的原始 JSON 和退出码 0，在 stde
 恢复时保留原输入、state、upload/operation ID 和幂等键，先区分已提交文件与待完成著录。**不要换 state/key、另建上传或重新创建资产来“修复”这个已提交版本。** 后续是否完成著录，须按现有权限和服务状态单独决定；需要新权限时由用户授权。相同输入与 state 的显式重放会取回原版本并尝试原后续步骤，权限仍不足时继续返回同一部分成功回执，不会新建版本。真实案例及测试见[最小权限入藏的部分成功](../testing/minimal-ingest-partial-result.md)。
 
 MCP 调用方报告超时，不证明适配器收到了取消通知，也不证明服务端事务已经结束。只有取消传播到适配器的请求 context，客户端才会中止相应 HTTP 请求；已经接受的服务端命令仍须对账。调用方应保留原输入、状态文件和幂等键，使用已有 operation ID 查询结果，再按上述恢复流程继续。没有 operation ID 的本机冲突按 `fix_request` 处理；不能轮询不存在的操作，也不能因超时自动换键或创建第二次提交。真实 Codex 的取消通知与进程结束行为须以对应版本的实测证据为准。
+
+## 候选检索
+
+目录 `search` 仍按字面子串、asset_id 游标分页；现在 CLI 也接受可重复 `--tag` 精确标签。需要当前项目的多词或相似候选时显式使用：
+
+```sh
+lantai search candidates --project PROJECT_ID --mode terms --query '雨夜 街巷' --tag '场景' --limit 10
+lantai search candidates --project PROJECT_ID --mode similar --query '雨夜街景'
+lantai search candidates --project PROJECT_ID --mode similar --similar-to ASSET_ID
+```
+
+沿用公共 server/session 参数。MCP 对应 `resource_candidates`（project_id、mode、query 或 similar_to，tags、asset_type、limit）。响应带 method、score、complete/truncated、state、固定版本引用；只在同一项目内经实时权限及权利核对的安全著录上匹配。候选扫描至多 512 个投影身份，返回至多 20 条；`truncated=true` 不可当成全项目排名或完整工作集，`complete=true` 也不是索引已追上全部业务事件的保证。返回的 `character_ngrams/v1` 是纯本机字面 n-gram 相似，并非真实语义模型。需进一步通过精确版本读取和用途核对取用。细节见[查询投影](query.md#单项目候选检索后续首切片)。
 
 ## 精确拉取与中断恢复
 

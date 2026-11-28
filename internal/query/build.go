@@ -33,7 +33,10 @@ type revisionKey struct {
 }
 
 func searchText(i Item) string {
-	return strings.ToLower(norm.NFC.String(strings.Join(append([]string{i.Slug, i.Title, i.Summary}, append(i.Tags, i.Subjects...)...), "\n")))
+	fields := []string{i.Slug, i.Title, i.Summary}
+	fields = append(fields, i.Tags...)
+	fields = append(fields, i.Subjects...)
+	return strings.ToLower(norm.NFC.String(strings.Join(fields, "\n")))
 }
 
 // scan 从权威版本登记枚举，不扫描未 committed 的磁盘目录。每个文件由 catalog

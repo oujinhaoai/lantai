@@ -197,6 +197,9 @@ func ValidatePaths(paths []string) error {
 	return nil
 }
 
+// LockSessionState serializes explicit continuation attempts on the same local file.
+func LockSessionState(path string) (func(), error) { return lockState(path) }
+
 func lockState(path string) (func(), error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return nil, err

@@ -6,9 +6,10 @@ HTTP 权威定义是 [`api/openapi.yaml`](../../api/openapi.yaml)。`internal/tr
 
 ## 会话与安全边界
 
-- 所有业务路由接受短期 Bearer 会话或浏览器 `lantai_session` Cookie。长期凭据只通过 `POST /api/v1/sessions/exchange` 换会话；人的登录是 `POST /api/v1/sessions/login`，必须提供口令和动态码。响应是 `{token?, csrf_token?, session}`，浏览器模式只设置 Secure、HttpOnly、SameSite=Strict Cookie，不返回 bearer token。
+- 所有业务路由接受短期 Bearer 会话或浏览器 `lantai_session` Cookie。长期凭据只通过 `POST /api/v1/sessions/exchange` 换会话，或通过以下受限 Agent 续接路由换短会话；人的登录是 `POST /api/v1/sessions/login`，必须提供口令和动态码。普通 exchange/login 响应是 `{token?, csrf_token?, session}`，浏览器模式只设置 Secure、HttpOnly、SameSite=Strict Cookie，不返回 bearer token。
 - 浏览器登录及设置会话验证精确 Origin；Cookie 写请求另由身份 Guard 核对 Origin、跨站请求标记与 CSRF。重复认证头、重复会话 Cookie、Bearer 与 Cookie 混用被拒绝。登录来源限速使用直接连接的对端，不信任客户端提交的转发头。
 - `GET /api/v1/whoami` 返回当前身份与会话；`DELETE /api/v1/sessions/current` 结束本人会话。客户端自报的主体、权限和传输档位不进入可信上下文。拒绝 `X-Lantai-Task`、`X-Lantai-Lease` 自报执行上下文；M2 通过明确请求体中的任务绑定/fence 由 owner 复验。任务执行、审定与权限过滤长轮询见[协作接线](manual-execution.md)，动态扩展路由和联邦请求未启用。
+- `POST /api/v1/sessions/continue` 接受原长期凭据、原普通 CLI Agent 会话 ID 和 1–3600 秒 TTL，必须提供原 `Idempotency-Key`，不接受另一 bearer 或范围覆盖。核对原凭据有效、同主体同凭据、显式原项目范围、未结束/未撤销/代次有效、非委托非子会话；允许自然到期。新独立短会话按原 scopes/projects、原时长/实例上限/凭据剩余期与并发配额签发；现有敏感操作权限不变。runtime.db 在同事务写会话、事件和回执（只有结果引用）。201 只返回一次 token，200 原键重放只返回非秘密会话元数据及原 operation_id；冲突、撤权、过期等按现有错误码处理，不重新签发。普通签发和 `whoami` 中 `credential_expires_at` 为经核对的凭据到期时间，区别于 `expires_at` 的会话期限。客户端流程见[会话状态与续接](client.md#普通-agent-会话状态与短会话续接)。
 - `/api/v1/meta` 无需会话，公布实例 ID、当前版本、实际能力、JSON 大小和分页上限；它不披露主机路径、监听配置、成员或凭据。其余读取仍由领域服务按当前权限判定。
 
 ## JSON、错误与条件写入
@@ -17,7 +18,7 @@ JSON 请求默认最大 8 MiB，可由应用配置调整；只接受 `applicatio
 
 `X-Request-Id` 可以由客户端提供（1–128 位 ASCII 字母、数字、点、下划线、冒号或连字符），否则随机生成；无效值不原样反射。成功和错误都返回请求编号。错误统一使用错误码注册表规定的 HTTP 状态、可重试性和恢复建议；未知内部错误不会带出堆栈、路径或凭据。429/503 等错误若带重试时长，同步返回 `Retry-After`。数据库写锁竞争（进程内写入排队超时或 SQLite BUSY/LOCKED）未被领域映射时返回可重试的 503 `STORAGE_UNAVAILABLE`，细节原因为 `database_busy`，建议 1 秒后用同一幂等键重试；已持久的操作阶段由幂等回放续上。服务端 `time.Time` 输出统一为 UTC、固定三位毫秒；用户自由元数据中的字符串不被改写。
 
-创建项目、创建上传、提交版本、修改著录与执行敏感管理命令必须带 `Idempotency-Key`（1–128 位，格式与共享命令契约一致）。响应丢失时保持原键；operation reader 只返回本人拥有且当前获权的操作及结果引用，不返回回执中的秘密或原始响应摘要。会话、挑战与短时读取授权每次签发有自身身份；分片、文件完成与取消绑定现有上传身份，不再创造新的业务操作。HTTP 不把未完成的领域错误改写为 202；共享 Accepted 模型供确实持久接受且未完成的后续业务使用。
+创建项目、创建上传、提交版本、修改著录与执行敏感管理命令必须带 `Idempotency-Key`（1–128 位，格式与共享命令契约一致）。响应丢失时保持原键；operation reader 只返回本人拥有且当前获权的操作及结果引用，不返回回执中的秘密或原始响应摘要。普通会话、挑战与短时读取授权每次签发有自身身份；显式普通 Agent 续接另以其原键对账且不重发秘密；分片、文件完成与取消绑定现有上传身份，不再创造新的业务操作。HTTP 不把未完成的领域错误改写为 202；共享 Accepted 模型供确实持久接受且未完成的后续业务使用。
 
 著录写入还须带 `If-Match: "<revision>"`，包括初始修订 `"0"`；缺少返回 `PRECONDITION_REQUIRED`，落后返回 `PRECONDITION_FAILED`。成功返回当前 `ETag`。不接受弱 ETag、通配符或一组候选修订。说明中的敏感级别与默认许可字段仍由领域拒绝普通修改，不能借 HTTP patch 绕过专门命令。
 
@@ -43,7 +44,7 @@ JSON 请求默认最大 8 MiB，可由应用配置调整；只接受 `applicatio
 | `GET /assets?q&project_id&asset_type&cursor&limit&view` | 当前权限过滤的查询投影，附代次与水位；不因 GET 自动重建 |
 | `GET /operations/{id}` | 本人操作的安全视图，查询权限收紧后不继续泄露结果 |
 
-列表 `limit` 默认 50、最大 100。`view` 默认 `brief`，另接受 `full`：项目/资产 brief 省去自由扩展字段，项目 full 还带建立者和时间；版本 full 增加 manifest。检索的两种视图均保持安全目录摘要，不展开文件、uses 或来源细节；需要详细内容时调用精确读取。查询游标绑定身份、会话、过滤条件和投影代次（按 `asset_id` 键集续读，不绑定全实例水位，范围外事件不使其失效）；失效后按 `CURSOR_EXPIRED` 重新分页，语义见 [query](query.md)。
+列表 `limit` 默认 50、最大 100。`view` 默认 `brief`，另接受 `full`：项目/资产 brief 省去自由扩展字段，项目 full 还带建立者和时间；版本 full 增加 manifest。候选检索另用 `GET /api/v1/search/candidates`（显式 project_id、mode、q 或同项目 similar_to、可选 asset_type/重复 tag/limit），不支持游标；具体扫描与词面分数边界见 [query](query.md#单项目候选检索后续首切片)。检索的两种视图均保持安全目录摘要，不展开文件、uses 或来源细节；需要详细内容时调用精确读取。查询游标绑定身份、会话、过滤条件和投影代次（按 `asset_id` 键集续读，不绑定全实例水位，范围外事件不使其失效）；失效后按 `CURSOR_EXPIRED` 重新分页，语义见 [query](query.md)。
 
 ## 人类授权与初始设置
 

@@ -243,6 +243,17 @@
       "reason": "Requires the existing human session, factors or target-bound approval. Adapter availability does not authorize an Agent to use it."
     },
     {
+      "id": "continueSession",
+      "route": "POST /api/v1/sessions/continue",
+      "cli": [
+        "session continue"
+      ],
+      "mcp": [],
+      "skill": [],
+      "classification": "cli_only",
+      "reason": "Explicit original Agent credential, private session state and idempotency key required; replay returns receipt metadata only."
+    },
+    {
       "id": "createBackupControlSession",
       "route": "POST /api/v1/admin/backups/control-session",
       "cli": [],
@@ -1881,6 +1892,28 @@
       ],
       "skill": [],
       "classification": "cli_mcp"
+    },
+    {
+      "id": "searchCandidates",
+      "route": "GET /api/v1/search/candidates",
+      "cli": [
+        "search candidates"
+      ],
+      "mcp": [
+        "resource_candidates"
+      ],
+      "skill": [],
+      "classification": "cli_mcp"
+    },
+    {
+      "id": "sessionStatusLocal",
+      "cli": [
+        "session status"
+      ],
+      "mcp": [],
+      "skill": [],
+      "classification": "local_only",
+      "reason": "CLI checks whoami using its selected private session and separately labels cached expiry information; no separate server operation."
     },
     {
       "id": "setSetupPassword",
