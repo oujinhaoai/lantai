@@ -17,8 +17,10 @@ import (
 	"github.com/oujinhaoai/lantai/internal/contract/authz"
 	"github.com/oujinhaoai/lantai/internal/contract/ids"
 	"github.com/oujinhaoai/lantai/internal/identity"
+	"github.com/oujinhaoai/lantai/internal/ledger"
 	"github.com/oujinhaoai/lantai/internal/mcpserver"
 	"github.com/oujinhaoai/lantai/internal/operations"
+	"github.com/oujinhaoai/lantai/internal/query"
 	"github.com/oujinhaoai/lantai/internal/storage"
 	"github.com/oujinhaoai/lantai/internal/storage/transfer"
 )
@@ -110,12 +112,12 @@ func TestAgentResourceClients(t *testing.T) {
 	}
 	current := call("resource_current", map[string]any{"asset_id": asset}, false)
 	revision := current["description"].(map[string]any)["revision"].(float64)
-	patch := map[string]any{"asset_id": asset, "if_match": fmt.Sprintf("\"%.0f\"", revision), "idempotency_key": "stable-metadata-change", "request": map[string]any{"title": "Agent updated", "profile": map[string]any{"schema": client.AssetProfileSchema, "business_state": "active", "characters": []string{"Alice"}}}}
+	patch := map[string]any{"asset_id": asset, "if_match": fmt.Sprintf("\"%.0f\"", revision), "idempotency_key": "stable-metadata-change", "request": map[string]any{"title": "Agent updated 雨夜 街巷", "profile": map[string]any{"schema": client.AssetProfileSchema, "business_state": "active", "characters": []string{"Alice"}}}}
 	call("metadata_set", patch, false)
 	call("metadata_set", patch, false)
 	updated := call("resource_current", map[string]any{"asset_id": asset}, false)
 	desc := updated["description"].(map[string]any)
-	if desc["title"] != "Agent updated" || !bytes.Contains(mustJSON(updated), []byte("1234567890123")) {
+	if desc["title"] != "Agent updated 雨夜 街巷" || !bytes.Contains(mustJSON(updated), []byte("1234567890123")) {
 		t.Fatal("conditional profile update lost unknown extra", updated)
 	}
 	patch["idempotency_key"] = "new-intent-stale-revision"
@@ -124,6 +126,18 @@ func TestAgentResourceClients(t *testing.T) {
 		t.Fatal(conflict)
 	}
 	call("resource_search", map[string]any{"project_id": e.project.ProjectID, "tags": []string{"exact", "cafe\u0301"}, "characters": []string{"Alice"}, "business_state": "active", "explicit_completion": true}, false)
+	if _, err := app.Query.Rebuild(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	candidateArgs := map[string]any{"project_id": e.project.ProjectID, "mode": "terms", "query": "雨夜，街巷", "tags": []string{"exact", "cafe\u0301"}, "limit": 5}
+	candidates := call("resource_candidates", candidateArgs, false)
+	if candidates["method"] != query.TermMethod || candidates["complete"] != true || !bytes.Contains(mustJSON(candidates), []byte(version)) {
+		t.Fatal("MCP Chinese terms missing exact authorized version", candidates)
+	}
+	similarity := call("resource_candidates", map[string]any{"project_id": e.project.ProjectID, "mode": "similar", "query": "雨夜街巷", "limit": 5}, false)
+	if similarity["method"] != query.SimilarityMethod || !bytes.Contains(mustJSON(similarity), []byte(version)) {
+		t.Fatal("MCP lexical similarity missing version", similarity)
+	}
 	rights := call("rights_read", map[string]any{"asset_id": asset, "version_id": version}, false)
 	if rights["evidence_revision"] == nil || rights["revision"] == nil {
 		t.Fatal("current rights revisions missing", rights)
@@ -145,7 +159,7 @@ func TestAgentResourceClients(t *testing.T) {
 	// Compare the formal CLI history and current-rights entry points.
 	sessionPath := filepath.Join(work, "cli-session.json")
 	writeJSON(t, sessionPath, map[string]any{"schema": "lantai.client-session/v1", "origin": origin, "token": session.Token})
-	for _, args := range [][]string{{"versions", "--asset", asset}, {"rights", "show", "--asset", asset, "--version", version}} {
+	for _, args := range [][]string{{"versions", "--asset", asset}, {"rights", "show", "--asset", asset, "--version", version}, {"search", "candidates", "--project", string(e.project.ProjectID), "--mode", "terms", "--query", "雨夜 街巷", "--tag", "exact", "--limit", "5"}} {
 		var out, stderr bytes.Buffer
 		argv := append(args, "--server", origin, "--allow-http", "--session-file", sessionPath)
 		if exit := cli.Run(t.Context(), argv, &out, &stderr); exit != 0 {
@@ -155,7 +169,24 @@ func TestAgentResourceClients(t *testing.T) {
 			t.Fatal("CLI lost exact version", out.String())
 		}
 	}
+	// The active index may still contain this asset. Lifecycle authority
+	// must prevent discovery immediately after accepted trash.
+	trash, err := app.Lifecycle.PreviewTrash(t.Context(), session.Context, ledger.TrashSelector{ProjectID: e.project.ProjectID, AssetID: ids.ID(asset), WholeAsset: true, Reason: "synthetic discovery removal"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = app.Lifecycle.TrashOwn(t.Context(), session.Context, e.key(), trash); err != nil {
+		t.Fatal(err)
+	}
+	removed := call("resource_candidates", candidateArgs, false)
+	if len(removed["items"].([]any)) != 0 {
+		t.Fatal("deleted candidate still visible", removed)
+	}
 	e.setRole(principal.ID, identity.RoleOwner, false)
+	candidateDenied := call("resource_candidates", candidateArgs, true)
+	if !strings.Contains(string(mustJSON(candidateDenied)), "NOT_FOUND") && !strings.Contains(string(mustJSON(candidateDenied)), "TOKEN_REVOKED") {
+		t.Fatal("revoked project discovery must fail", candidateDenied)
+	}
 	denied := call("resource_files", map[string]any{"asset_id": asset, "version_id": version}, true)
 	if !strings.Contains(string(mustJSON(denied)), "FORBIDDEN") && !strings.Contains(string(mustJSON(denied)), "NOT_FOUND") {
 		t.Fatal("revoked Agent retained access", denied)

@@ -1004,6 +1004,104 @@
         ],
         "type": "object"
       },
+      "CandidateItem": {
+        "additionalProperties": false,
+        "properties": {
+          "asset_id": {
+            "$ref": "#/components/schemas/Ulid"
+          },
+          "asset_type": {
+            "$ref": "#/components/schemas/VersionManifestAssetType"
+          },
+          "project_id": {
+            "$ref": "#/components/schemas/Ulid"
+          },
+          "revision": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "score": {
+            "description": "Deterministic lexical score, not confidence or semantic relevance probability.",
+            "maximum": 1000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "version_id": {
+            "$ref": "#/components/schemas/Ulid"
+          }
+        },
+        "required": [
+          "asset_id",
+          "project_id",
+          "version_id",
+          "asset_type",
+          "title",
+          "revision",
+          "score"
+        ],
+        "type": "object"
+      },
+      "CandidatePage": {
+        "additionalProperties": false,
+        "properties": {
+          "complete": {
+            "description": "All identities in the selected index scope were scanned within the fixed budget, not a guarantee that the index contains all committed facts.",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CandidateItem"
+            },
+            "maxItems": 20,
+            "type": "array"
+          },
+          "method": {
+            "enum": [
+              "literal_terms/v1",
+              "character_ngrams/v1"
+            ],
+            "type": "string"
+          },
+          "state": {
+            "additionalProperties": false,
+            "properties": {
+              "generation": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "high_water": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "rebuild_start": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "generation",
+              "high_water",
+              "rebuild_start"
+            ],
+            "type": "object"
+          },
+          "truncated": {
+            "description": "Scan exceeded its identity budget; returned candidates are not a project-wide top-k.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "method",
+          "complete",
+          "truncated",
+          "state"
+        ],
+        "type": "object"
+      },
       "Challenge": {
         "additionalProperties": false,
         "properties": {
@@ -1532,6 +1630,52 @@
         "required": [
           "asset_type",
           "files"
+        ],
+        "type": "object"
+      },
+      "ContinueSessionRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "previous_session_id": {
+            "$ref": "#/components/schemas/Ulid"
+          },
+          "token": {
+            "type": "string",
+            "writeOnly": true
+          },
+          "ttl_seconds": {
+            "maximum": 3600,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "token",
+          "previous_session_id",
+          "ttl_seconds"
+        ],
+        "type": "object"
+      },
+      "ContinueSessionResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "operation_id": {
+            "$ref": "#/components/schemas/Ulid"
+          },
+          "replayed": {
+            "type": "boolean"
+          },
+          "session": {
+            "$ref": "#/components/schemas/SessionInfo"
+          },
+          "token": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "operation_id",
+          "replayed",
+          "session"
         ],
         "type": "object"
       },
@@ -11674,6 +11818,9 @@
           "created_at": {
             "$ref": "#/components/schemas/Timestamp"
           },
+          "credential_expires_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
           "credential_id": {
             "$ref": "#/components/schemas/Ulid"
           },
@@ -17151,6 +17298,154 @@
           }
         },
         "summary": "条件追加固定版本的来源权利证据"
+      }
+    },
+    "/api/v1/search/candidates": {
+      "get": {
+        "description": "Bounded same-project candidate discovery over current authorized descriptive metadata. Scores are lexical, not semantic vector similarity. Exact version reads and use permissions remain separate. No cursor; complete/truncated describe the bounded scan of the indexed project, not all committed facts.",
+        "operationId": "searchCandidates",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RequestID"
+          },
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Ulid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "mode",
+            "required": true,
+            "schema": {
+              "enum": [
+                "terms",
+                "similar"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "Literal words or lexical similarity query; exactly one of q and similar_to is required.",
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "maxLength": 512,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only in similar mode; an authorized current indexed asset in the same project.",
+            "in": "query",
+            "name": "similar_to",
+            "schema": {
+              "$ref": "#/components/schemas/Ulid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "asset_type",
+            "schema": {
+              "$ref": "#/components/schemas/VersionManifestAssetType"
+            }
+          },
+          {
+            "description": "Repeatable exact NFC case-sensitive AND tags.",
+            "explode": true,
+            "in": "query",
+            "name": "tag",
+            "schema": {
+              "items": {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              "maxItems": 64,
+              "type": "array"
+            },
+            "style": "form"
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 20,
+              "maximum": 20,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CandidatePage"
+                }
+              }
+            },
+            "description": "Ranked authorized candidates"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "searchCandidates"
+      }
+    },
+    "/api/v1/sessions/continue": {
+      "post": {
+        "description": "Explicit short continuation of an ordinary project-bound Agent CLI session using its original still-valid credential. Never extends the credential, changes scope or transfers a human grant. Replay returns metadata only.",
+        "operationId": "continueSession",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RequestID"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContinueSessionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContinueSessionResponse"
+                }
+              }
+            },
+            "description": "Original receipt, no token re-delivery"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContinueSessionResponse"
+                }
+              }
+            },
+            "description": "Session issued once"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "continueSession"
       }
     },
     "/api/v1/sessions/current": {

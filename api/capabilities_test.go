@@ -154,7 +154,7 @@ func validateOperations(ops []api.AgentOperation, spec map[string]any, roots, to
 func TestAgentOperationRegisteredAdapters(t *testing.T) {
 	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"api_version":"v1","capabilities":["agent_operation_catalog","sessions","projects","asset_types","uploads","commit_version","exact_read","read_grants","conditional_metadata","search","operation_status","backup_management","tasks","manual_flows","manual_cli_execution","official_check_jobs","review_evidence","human_review","effective_context","discussions","filtered_events","inbox","milestones","lifecycle","current_version_rights","management_batch_checks","extension_governance","extension_cli_commands"]}`))
+		_, _ = w.Write([]byte(`{"api_version":"v1","capabilities":["agent_operation_catalog","sessions","projects","asset_types","uploads","commit_version","exact_read","read_grants","conditional_metadata","search","asset_candidates","operation_status","backup_management","tasks","manual_flows","manual_cli_execution","official_check_jobs","review_evidence","human_review","effective_context","discussions","filtered_events","inbox","milestones","lifecycle","current_version_rights","management_batch_checks","extension_governance","extension_cli_commands"]}`))
 	}))
 	defer remote.Close()
 	c, err := client.New(client.Config{BaseURL: remote.URL, AllowHTTP: true})
@@ -306,7 +306,7 @@ func TestAgentOperationDirectCLIRoutes(t *testing.T) {
 	id := "01ARZ3NDEKTSV4RRFFQ69G5FAV"
 	skip := []string{"push", "pull", "download-link", "commit"}
 	for _, op := range allOperations(t) {
-		if op.Route == "" || op.Classification == "human_only" || op.ID == "exchangeSession" {
+		if op.Route == "" || op.Classification == "human_only" || op.ID == "exchangeSession" || op.ID == "continueSession" {
 			continue
 		}
 		for _, command := range op.CLI {
@@ -329,6 +329,9 @@ func TestAgentOperationDirectCLIRoutes(t *testing.T) {
 				args := append(strings.Fields(command), "--server", remote.URL, "--allow-http", "--asset", id, "--id", id, "--project", id, "--upload", id, "--input", inputPath, "--idempotency-key", "stable-test-key", "--if-match", `"1"`)
 				if strings.Contains(op.Route, "{version_id}") || op.ID == "checkManagementBatch" {
 					args = append(args, "--version", id)
+				}
+				if op.ID == "searchCandidates" {
+					args = append(args, "--query", "雪山", "--mode", "terms", "--limit", "20")
 				}
 				if op.ID == "getProject" || op.ID == "getAssetType" {
 					args = append(args, "--name", name)

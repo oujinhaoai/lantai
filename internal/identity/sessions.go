@@ -20,21 +20,22 @@ import (
 
 // SessionInfo 是会话的可公开描述（不含令牌与令牌摘要）。
 type SessionInfo struct {
-	SessionID       ids.ID              `json:"session_id"`
-	PrincipalID     ids.ID              `json:"principal_id"`
-	PrincipalKind   authz.PrincipalKind `json:"principal_kind"`
-	Kind            string              `json:"session_kind"`
-	Channel         string              `json:"channel"`
-	Scopes          []Scope             `json:"scopes"`
-	Projects        []ids.ID            `json:"projects,omitempty"`
-	Actions         []authz.Action      `json:"actions,omitempty"`
-	ParentSessionID ids.ID              `json:"parent_session_id,omitempty"`
-	DelegatedBy     ids.ID              `json:"delegated_by,omitempty"`
-	CredentialID    ids.ID              `json:"credential_id,omitempty"`
-	Purpose         string              `json:"purpose,omitempty"`
-	Model           string              `json:"model,omitempty"`
-	CreatedAt       time.Time           `json:"created_at"`
-	ExpiresAt       time.Time           `json:"expires_at"`
+	SessionID           ids.ID              `json:"session_id"`
+	PrincipalID         ids.ID              `json:"principal_id"`
+	PrincipalKind       authz.PrincipalKind `json:"principal_kind"`
+	Kind                string              `json:"session_kind"`
+	Channel             string              `json:"channel"`
+	Scopes              []Scope             `json:"scopes"`
+	Projects            []ids.ID            `json:"projects,omitempty"`
+	Actions             []authz.Action      `json:"actions,omitempty"`
+	ParentSessionID     ids.ID              `json:"parent_session_id,omitempty"`
+	DelegatedBy         ids.ID              `json:"delegated_by,omitempty"`
+	CredentialID        ids.ID              `json:"credential_id,omitempty"`
+	CredentialExpiresAt *time.Time          `json:"credential_expires_at,omitempty"`
+	Purpose             string              `json:"purpose,omitempty"`
+	Model               string              `json:"model,omitempty"`
+	CreatedAt           time.Time           `json:"created_at"`
+	ExpiresAt           time.Time           `json:"expires_at"`
 }
 
 func (r sessionRow) info() SessionInfo {
@@ -57,10 +58,11 @@ type IssuedSession struct {
 
 // verified 是一次会话核对的结果；problem 非空表示会话已不可用。
 type verified struct {
-	sess      sessionRow
-	principal Principal
-	policyRev int64
-	problem   errcode.Code
+	sess                sessionRow
+	principal           Principal
+	policyRev           int64
+	problem             errcode.Code
+	credentialExpiresAt *time.Time
 }
 
 // maxSessionDepth 限制子会话链的深度（会话 → 子会话/委托 → 不再派生）。
@@ -114,13 +116,20 @@ func (s *Service) verifyRowIn(ctx context.Context, runtime commands.DBTX, r sess
 	}
 	if r.CredentialID != "" {
 		var revoked sql.NullInt64
-		err := s.main.QueryRowContext(ctx, `SELECT revoked_at FROM identity_credentials WHERE credential_id = ?`, r.CredentialID).Scan(&revoked)
+		var expires int64
+		err := s.main.QueryRowContext(ctx, `SELECT revoked_at, expires_at FROM identity_credentials WHERE credential_id = ?`, r.CredentialID).Scan(&revoked, &expires)
 		if errors.Is(err, sql.ErrNoRows) || revoked.Valid {
 			v.problem = errcode.TokenRevoked
 			return v, nil
 		}
 		if err != nil {
 			return v, err
+		}
+		exp := clock.FromMillis(expires)
+		v.credentialExpiresAt = &exp
+		if !now.Before(exp) {
+			v.problem = errcode.TokenExpired
+			return v, nil
 		}
 	}
 	if r.ParentID != "" {
@@ -337,6 +346,7 @@ func (s *Service) issue(ctx context.Context, r sessionRow, check func(ctx contex
 		return IssuedSession{}, sessionErr(v.problem)
 	}
 	out.Context = s.contextOf(v)
+	out.Session.CredentialExpiresAt = v.credentialExpiresAt
 	if r.Channel == ChannelBrowser {
 		out.CSRFToken = s.CSRFToken(r.ID)
 	}
@@ -901,6 +911,7 @@ func (s *Service) WhoAmI(ctx context.Context, who authz.Context) (Identity, erro
 		return Identity{}, err
 	}
 	out := Identity{Principal: v.principal, Session: v.sess.info(), Context: s.contextOf(v), ProjectRoles: map[ids.ID][]Role{}}
+	out.Session.CredentialExpiresAt = v.credentialExpiresAt
 	if out.SystemRoles, err = systemRolesOf(ctx, s.main, v.principal.ID); err != nil {
 		return out, err
 	}

@@ -43,7 +43,8 @@ func setup(ctx context.Context, c *client.Client, o options) (client.Response, e
 		return r, err
 	}
 	var out struct {
-		Token string `json:"token"`
+		Token   string           `json:"token"`
+		Session *sessionMetadata `json:"session"`
 	}
 	if err = r.Decode(&out); err != nil {
 		return r, err
@@ -51,7 +52,7 @@ func setup(ctx context.Context, c *client.Client, o options) (client.Response, e
 	if out.Token == "" {
 		return r, errors.New("client: server omitted setup session token")
 	}
-	if err = client.SaveState(o.session, sessionFile{Schema: "lantai.client-session/v1", Origin: c.Origin(), Token: out.Token}); err != nil {
+	if err = client.SaveState(o.session, sessionFile{Schema: "lantai.client-session/v1", Origin: c.Origin(), Token: out.Token, Metadata: out.Session}); err != nil {
 		return client.Response{}, err
 	}
 	return r, nil

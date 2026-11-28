@@ -35,6 +35,7 @@ func (h *Handler) routes(m *http.ServeMux) {
 	h.route(m, "GET /api/v1/meta", true, h.meta)
 	h.route(m, "GET /api/v1/capabilities", true, h.agentOperations)
 	h.route(m, "POST /api/v1/sessions/exchange", true, h.exchange)
+	h.route(m, "POST /api/v1/sessions/continue", true, h.continueSession)
 	h.route(m, "POST /api/v1/sessions/login", true, h.login)
 	h.route(m, "GET /api/v1/whoami", false, h.whoami)
 	h.route(m, "DELETE /api/v1/sessions/current", false, h.logout)
@@ -50,6 +51,7 @@ func (h *Handler) routes(m *http.ServeMux) {
 	h.route(m, "POST /api/v1/uploads/{upload_id}/check", false, h.checkBlobs)
 	h.route(m, "POST /api/v1/uploads/{upload_id}/commit", false, h.commit)
 	h.route(m, "GET /api/v1/assets", false, h.search)
+	h.route(m, "GET /api/v1/search/candidates", false, h.searchCandidates)
 	h.route(m, "GET /api/v1/assets/{asset_id}", false, h.asset)
 	h.route(m, "GET /api/v1/assets/{asset_id}/versions/{version_id}", false, h.version)
 	h.route(m, "POST /api/v1/assets/{asset_id}/versions/{version_id}/read-grants", false, h.readGrant)
@@ -59,8 +61,8 @@ func (h *Handler) routes(m *http.ServeMux) {
 
 func (h *Handler) meta(w http.ResponseWriter, r *http.Request, _ authz.Context) error {
 	stage := "M1"
-	capabilities := []string{"agent_operation_catalog", "sessions", "projects", "asset_types", "uploads", "commit_version", "exact_read", "read_grants", "conditional_metadata", "structured_asset_profile", "search", "explicit_search_completion", "operation_status"}
-	unsupported := []string{"managed_runner", "third_party_web_ui", "resident_extension_services", "automatic_triggers", "federation"}
+	capabilities := []string{"agent_operation_catalog", "sessions", "agent_session_continuation", "projects", "asset_types", "uploads", "commit_version", "exact_read", "read_grants", "conditional_metadata", "structured_asset_profile", "search", "explicit_search_completion", "asset_candidates", "operation_status"}
+	unsupported := []string{"managed_runner", "third_party_web_ui", "resident_extension_services", "automatic_triggers", "federation", "semantic_vector_search"}
 	if h.deps.Milestones != nil || h.deps.Extensions != nil {
 		capabilities = append(capabilities, "bounded_collaboration_snapshots")
 	}
@@ -145,6 +147,32 @@ func (h *Handler) exchange(w http.ResponseWriter, r *http.Request, _ authz.Conte
 		return err
 	}
 	return respond(w, 201, SessionResponse{Token: out.Token, Session: out.Session})
+}
+func (h *Handler) continueSession(w http.ResponseWriter, r *http.Request, _ authz.Context) error {
+	var in struct {
+		Token             string `json:"token"`
+		PreviousSessionID ids.ID `json:"previous_session_id"`
+		TTLSeconds        int64  `json:"ttl_seconds"`
+	}
+	if r.Header.Get("Authorization") != "" {
+		return invalid("session creation takes credentials in the JSON body")
+	}
+	if err := h.decode(w, r, &in); err != nil {
+		return err
+	}
+	k, err := key(r)
+	if err != nil {
+		return err
+	}
+	out, err := h.deps.Identity.ContinueToken(r.Context(), in.Token, in.PreviousSessionID, in.TTLSeconds, k)
+	if err != nil {
+		return err
+	}
+	status := 201
+	if out.Replayed {
+		status = 200
+	}
+	return respond(w, status, out)
 }
 func (h *Handler) login(w http.ResponseWriter, r *http.Request, _ authz.Context) error {
 	in, err := h.sessionInput(w, r)
@@ -501,6 +529,34 @@ func (h *Handler) search(w http.ResponseWriter, r *http.Request, who authz.Conte
 		complete, truncated := v.NextCursor == "", false
 		out.Complete = &complete
 		out.Truncated = &truncated
+	}
+	return respond(w, 200, out)
+}
+func (h *Handler) searchCandidates(w http.ResponseWriter, r *http.Request, who authz.Context) error {
+	q := r.URL.Query()
+	for k, v := range q {
+		switch k {
+		case "project_id", "mode", "q", "similar_to", "asset_type", "limit":
+			if len(v) != 1 {
+				return invalid("duplicate candidate search parameter")
+			}
+		case "tag":
+		default:
+			return invalid("unsupported candidate search parameter")
+		}
+	}
+	n := 0
+	if q.Get("limit") != "" {
+		var err error
+		n, err = limit(r)
+		if err != nil {
+			return err
+		}
+	}
+	out, err := h.deps.Query.Candidates(r.Context(), query.CandidateRequest{Who: who, Mode: q.Get("mode"), SimilarTo: ids.ID(q.Get("similar_to")), Limit: n,
+		Filter: query.Filter{ProjectID: ids.ID(q.Get("project_id")), Text: q.Get("q"), AssetType: manifest.AssetType(q.Get("asset_type")), Tags: q["tag"]}})
+	if err != nil {
+		return err
 	}
 	return respond(w, 200, out)
 }

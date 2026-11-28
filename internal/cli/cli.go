@@ -26,9 +26,10 @@ func Names() []string {
 	return []string{"capabilities", "meta", "login", "whoami", "session", "identity", "project", "types", "upload", "push", "commit", "show", "versions", "pull", "metadata", "search", "operation", "task", "flow", "run", "runner", "job", "node", "message", "review", "rights", "evidence", "trash", "human", "context", "events", "resync", "inbox", "plugin", "ext", "asset", "download-link", "backups", "management", "milestone", "recovery", "instance"}
 }
 func Help() string {
-	return `远程命令：capabilities | meta | login | whoami | session exchange/setup/end | identity challenge/verify/execute/principal/members/enroll/password/confirm | project list/show/create | types | upload [status/cancel/check] | push | commit | show | versions | pull | metadata get/set | search | operation
+	return `远程命令：capabilities | meta | login | whoami | session exchange/setup/status/continue/end | identity challenge/verify/execute/principal/members/enroll/password/confirm | project list/show/create | types | upload [status/cancel/check] | push | commit | show | versions | pull | metadata get/set | search | operation
 公共参数：--server HTTPS_ORIGIN --session-file FILE [--ca-file PEM] [--json] [--allow-http（仅loopback开发）]
 凭据：LANTAI_SESSION_TOKEN 或私有会话文件；login --credentials-file FILE；session exchange --token-file FILE 或 LANTAI_TOKEN。
+session status --session-file FILE；session continue --session-file FILE --token-file FILE --id PREVIOUS_SESSION --ttl-seconds N --idempotency-key ORIGINAL_KEY。
 push/upload --input MANIFEST [--directory DIR] [--state FILE]；恢复必须复用同一state。
 versions --asset ID [--cursor CURSOR --limit N]；rights show --asset ID --version ID；rights evidence --input JSON --idempotency-key KEY。
 show/pull --asset ID --version ID（或 --ref lantai://...）；pull --directory DIR。
@@ -36,6 +37,7 @@ pull --purpose：archive_review（默认）| reference | production | generative
 项目创建、commit、metadata set 必须显式 --idempotency-key KEY；metadata set 还需 --if-match '"REVISION"'。
 协作命令：task | flow | run | job | node | message | review | rights | evidence | trash | human | context | events | resync | inbox。
 受控文稿：runner text --input PLAN.json --state PRIVATE_DIRECTORY；仅显式选定单文稿任务与隔离本机 Hermes。
+中文候选检索：search candidates --project ID --mode terms|similar --query TEXT（similar 也可用 --similar-to ASSET_ID）[--tag TAG --limit 20]。
 固定 ComfyUI：runner comfy --input PLAN.json --directory ISOLATED_RUNTIME --state PRIVATE_DIRECTORY。
 里程碑：milestone list/set/progress --project ID；set --input REQUEST --idempotency-key KEY；progress --id MILESTONE。
 扩展：plugin import/list/enablements/probe/commands（启停经 human prepare 的 extension_enable/extension_disable）；
@@ -59,17 +61,21 @@ func (e *usageError) Error() string { return e.message }
 func usage(message string) error    { return &usageError{message} }
 
 type sessionFile struct {
-	Schema string `json:"schema"`
-	Origin string `json:"origin"`
-	Token  string `json:"token"`
+	Schema       string               `json:"schema"`
+	Origin       string               `json:"origin"`
+	Token        string               `json:"token"`
+	Metadata     *sessionMetadata     `json:"session,omitempty"`
+	Continuation *sessionContinuation `json:"continuation,omitempty"`
 }
 type options struct {
+	searchMode, similarTo                                                                                                                                                string
+	tags                                                                                                                                                                 repeated
 	output, recordKind, filePath, caFile, secretFile                                                                                                                     string
 	pagination, expectedSHA256                                                                                                                                           string
 	offset, maxBytes                                                                                                                                                     int
 	server, session, input, directory, state, key, etag, asset, version, ref, upload, id, project, query, assetType, cursor, view, purpose, credentials, tokenFile, name string
 	explicitCompletion, allowHTTP, json                                                                                                                                  bool
-	limit                                                                                                                                                                int
+	limit, ttlSeconds                                                                                                                                                    int
 }
 
 // Run receives the command name as args[0]. It never calls os.Exit, making
@@ -150,7 +156,7 @@ func run(ctx context.Context, args []string) (client.Response, error) {
 	action := ""
 	if len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
 		switch command {
-		case "session", "identity", "project", "upload", "metadata", "task", "flow", "run", "runner", "job", "node", "message", "review", "rights", "evidence", "trash", "human", "context", "events", "resync", "inbox", "plugin", "backups", "management", "milestone", "instance":
+		case "session", "identity", "project", "upload", "metadata", "search", "task", "flow", "run", "runner", "job", "node", "message", "review", "rights", "evidence", "trash", "human", "context", "events", "resync", "inbox", "plugin", "backups", "management", "milestone", "instance":
 			action = rest[0]
 			rest = rest[1:]
 		}
@@ -180,11 +186,17 @@ func run(ctx context.Context, args []string) (client.Response, error) {
 	f.StringVar(&o.project, "project", "", "project id for filtering")
 	f.StringVar(&o.name, "name", "", "project key or type name")
 	f.StringVar(&o.query, "query", "", "search text")
+	f.StringVar(&o.searchMode, "mode", "terms", "candidate search mode")
+	f.StringVar(&o.similarTo, "similar-to", "", "same-project authorized seed asset")
+	f.Var(&o.tags, "tag", "exact tag (repeatable)")
 	f.StringVar(&o.assetType, "type", "", "asset type")
 	f.StringVar(&o.cursor, "cursor", "", "opaque pagination cursor")
 	f.StringVar(&o.view, "view", "brief", "brief or full")
 	f.StringVar(&o.purpose, "purpose", "archive_review", "read purpose")
 	defaultLimit := 50
+	if command == "search" && action == "candidates" {
+		defaultLimit = 20
+	}
 	if command == "milestone" || command == "plugin" {
 		defaultLimit = 10
 	}
@@ -195,6 +207,7 @@ func run(ctx context.Context, args []string) (client.Response, error) {
 	f.StringVar(&o.expectedSHA256, "expected-sha256", "", "original full snapshot SHA256 required for continuation")
 	f.StringVar(&o.credentials, "credentials-file", "", "private login JSON file")
 	f.StringVar(&o.tokenFile, "token-file", "", "private long-lived credential file")
+	f.IntVar(&o.ttlSeconds, "ttl-seconds", 0, "explicit short session duration (1-3600)")
 	f.StringVar(&o.secretFile, "secret-file", "", "private output for one-time identity secrets")
 	if err := f.Parse(rest); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -213,6 +226,12 @@ func run(ctx context.Context, args []string) (client.Response, error) {
 		return client.Response{}, usage(err.Error())
 	}
 	defer c.Close()
+	if command == "session" && action == "status" {
+		return sessionStatus(ctx, c, o)
+	}
+	if command == "session" && action == "continue" {
+		return continueSession(ctx, c, o)
+	}
 	if command != "capabilities" && command != "meta" && command != "login" && !(command == "session" && (action == "exchange" || action == "setup")) {
 		token := os.Getenv("LANTAI_SESSION_TOKEN")
 		if token == "" && o.session != "" {
@@ -377,7 +396,23 @@ func execute(ctx context.Context, c *client.Client, command, action string, o op
 		}
 		return do(http.MethodGet, path, nil)
 	case "search":
+		if action == "candidates" {
+			if o.cursor != "" || o.explicitCompletion {
+				return client.Response{}, usage("candidate search has no cursor; check complete and truncated")
+			}
+			q, err := client.CandidateSearchQuery(client.AssetFilter{ProjectID: o.project, Text: o.query, AssetType: o.assetType, Tags: o.tags}, o.searchMode, o.similarTo, o.limit)
+			if err != nil {
+				return client.Response{}, usage(err.Error())
+			}
+			return do(http.MethodGet, "/api/v1/search/candidates?"+q.Encode(), nil)
+		}
+		if action != "" {
+			return client.Response{}, usage("search accepts only the candidates subcommand or ordinary flags")
+		}
 		q := url.Values{"q": {o.query}, "project_id": {o.project}, "asset_type": {o.assetType}, "cursor": {o.cursor}, "limit": {fmt.Sprint(o.limit)}, "view": {o.view}}
+		for _, tag := range o.tags {
+			q.Add("tag", tag)
+		}
 		if o.explicitCompletion {
 			q.Set("completion", "explicit")
 		}
@@ -549,7 +584,8 @@ func login(ctx context.Context, c *client.Client, o options, exchange bool) (cli
 		return r, err
 	}
 	var reply struct {
-		Token string `json:"token"`
+		Token   string           `json:"token"`
+		Session *sessionMetadata `json:"session"`
 	}
 	if err = r.Decode(&reply); err != nil {
 		return r, err
@@ -557,7 +593,7 @@ func login(ctx context.Context, c *client.Client, o options, exchange bool) (cli
 	if reply.Token == "" {
 		return client.Response{}, errors.New("client: server did not issue a CLI session token")
 	}
-	if err = client.SaveState(o.session, sessionFile{Schema: "lantai.client-session/v1", Origin: c.Origin(), Token: reply.Token}); err != nil {
+	if err = client.SaveState(o.session, sessionFile{Schema: "lantai.client-session/v1", Origin: c.Origin(), Token: reply.Token, Metadata: reply.Session}); err != nil {
 		return client.Response{}, err
 	}
 	return r, nil

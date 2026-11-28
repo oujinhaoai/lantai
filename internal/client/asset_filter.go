@@ -301,3 +301,24 @@ func AssetSearchQuery(filter AssetFilter, cursor string, limit int) (url.Values,
 	}
 	return q, nil
 }
+
+// CandidateSearchQuery builds a bounded explicit-project read query. The
+// server still owns validation, authorization and the ranking algorithm.
+func CandidateSearchQuery(filter AssetFilter, mode, similarTo string, limit int) (url.Values, error) {
+	if !ids.ID(filter.ProjectID).Valid() || (mode != "terms" && mode != "similar") || limit < 1 || limit > 20 {
+		return nil, errors.New("client: candidate search requires project, terms/similar mode and limit 1-20")
+	}
+	if (strings.TrimSpace(filter.Text) == "") == (similarTo == "") || (similarTo != "" && (mode != "similar" || !ids.ID(similarTo).Valid())) {
+		return nil, errors.New("client: provide query text or a same-project similar-to asset in similar mode")
+	}
+	q, err := AssetSearchQuery(filter, "", limit)
+	if err != nil {
+		return nil, err
+	}
+	q.Del("view")
+	q.Set("mode", mode)
+	if similarTo != "" {
+		q.Set("similar_to", similarTo)
+	}
+	return q, nil
+}

@@ -206,6 +206,24 @@ func (e BlobStatusPageItemsStatus) Valid() bool {
 	}
 }
 
+// Defines values for CandidatePageMethod.
+const (
+	CandidatePageMethodCharacterNgramsv1 CandidatePageMethod = "character_ngrams/v1"
+	CandidatePageMethodLiteralTermsv1    CandidatePageMethod = "literal_terms/v1"
+)
+
+// Valid indicates whether the value is a known member of the CandidatePageMethod enum.
+func (e CandidatePageMethod) Valid() bool {
+	switch e {
+	case CandidatePageMethodCharacterNgramsv1:
+		return true
+	case CandidatePageMethodLiteralTermsv1:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CollaborationSnapshotChunkEncoding.
 const (
 	CollaborationSnapshotChunkEncodingBase64 CollaborationSnapshotChunkEncoding = "base64"
@@ -2120,6 +2138,24 @@ func (e ListMilestonesParamsPagination) Valid() bool {
 	}
 }
 
+// Defines values for SearchCandidatesParamsMode.
+const (
+	SearchCandidatesParamsModeSimilar SearchCandidatesParamsMode = "similar"
+	SearchCandidatesParamsModeTerms   SearchCandidatesParamsMode = "terms"
+)
+
+// Valid indicates whether the value is a known member of the SearchCandidatesParamsMode enum.
+func (e SearchCandidatesParamsMode) Valid() bool {
+	switch e {
+	case SearchCandidatesParamsModeSimilar:
+		return true
+	case SearchCandidatesParamsModeTerms:
+		return true
+	default:
+		return false
+	}
+}
+
 // AssetDescriptionView defines model for AssetDescriptionView.
 type AssetDescriptionView struct {
 	// AssetId 服务端生成的 ULID，只接受 26 位大写 Crockford Base32 规范形式。
@@ -2394,6 +2430,45 @@ type BlobStatusPage struct {
 // BlobStatusPageItemsStatus defines model for BlobStatusPage.Items.Status.
 type BlobStatusPageItemsStatus string
 
+// CandidateItem defines model for CandidateItem.
+type CandidateItem struct {
+	// AssetId 服务端生成的 ULID，只接受 26 位大写 Crockford Base32 规范形式。
+	AssetId Ulid `json:"asset_id"`
+
+	// AssetType 资产类型说“它是什么”；文件格式另由文件本身决定。
+	AssetType VersionManifestAssetType `json:"asset_type"`
+
+	// ProjectId 服务端生成的 ULID，只接受 26 位大写 Crockford Base32 规范形式。
+	ProjectId Ulid `json:"project_id"`
+	Revision  int  `json:"revision"`
+
+	// Score Deterministic lexical score, not confidence or semantic relevance probability.
+	Score int    `json:"score"`
+	Title string `json:"title"`
+
+	// VersionId 服务端生成的 ULID，只接受 26 位大写 Crockford Base32 规范形式。
+	VersionId Ulid `json:"version_id"`
+}
+
+// CandidatePage defines model for CandidatePage.
+type CandidatePage struct {
+	// Complete All identities in the selected index scope were scanned within the fixed budget, not a guarantee that the index contains all committed facts.
+	Complete bool                `json:"complete"`
+	Items    []CandidateItem     `json:"items"`
+	Method   CandidatePageMethod `json:"method"`
+	State    struct {
+		Generation   int `json:"generation"`
+		HighWater    int `json:"high_water"`
+		RebuildStart int `json:"rebuild_start"`
+	} `json:"state"`
+
+	// Truncated Scan exceeded its identity budget; returned candidates are not a project-wide top-k.
+	Truncated bool `json:"truncated"`
+}
+
+// CandidatePageMethod defines model for CandidatePage.Method.
+type CandidatePageMethod string
+
 // Challenge defines model for Challenge.
 type Challenge struct {
 	Action string `json:"action"`
@@ -2593,6 +2668,23 @@ type ContentInput struct {
 		VersionId *Ulid `json:"version_id,omitempty"`
 	} `json:"uses,omitempty"`
 	VersionNote *string `json:"version_note,omitempty"`
+}
+
+// ContinueSessionRequest defines model for ContinueSessionRequest.
+type ContinueSessionRequest struct {
+	// PreviousSessionId 服务端生成的 ULID，只接受 26 位大写 Crockford Base32 规范形式。
+	PreviousSessionId Ulid    `json:"previous_session_id"`
+	Token             *string `json:"token,omitempty"`
+	TtlSeconds        int     `json:"ttl_seconds"`
+}
+
+// ContinueSessionResponse defines model for ContinueSessionResponse.
+type ContinueSessionResponse struct {
+	// OperationId 服务端生成的 ULID，只接受 26 位大写 Crockford Base32 规范形式。
+	OperationId Ulid        `json:"operation_id"`
+	Replayed    bool        `json:"replayed"`
+	Session     SessionInfo `json:"session"`
+	Token       *string     `json:"token,omitempty"`
 }
 
 // ContractId 契约标识 lantai.<name>/v<major>。
@@ -6357,6 +6449,9 @@ type SessionInfo struct {
 	// CreatedAt UTC 毫秒精度的 RFC 3339 时间，固定以 Z 结尾、3 位小数。
 	CreatedAt Timestamp `json:"created_at"`
 
+	// CredentialExpiresAt UTC 毫秒精度的 RFC 3339 时间，固定以 Z 结尾、3 位小数。
+	CredentialExpiresAt *Timestamp `json:"credential_expires_at,omitempty"`
+
 	// CredentialId 服务端生成的 ULID，只接受 26 位大写 Crockford Base32 规范形式。
 	CredentialId *Ulid `json:"credential_id,omitempty"`
 
@@ -7450,6 +7545,39 @@ type AppendRightsEvidenceParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
+// SearchCandidatesParams defines parameters for SearchCandidates.
+type SearchCandidatesParams struct {
+	ProjectId Ulid                       `form:"project_id" json:"project_id"`
+	Mode      SearchCandidatesParamsMode `form:"mode" json:"mode"`
+
+	// Q Literal words or lexical similarity query; exactly one of q and similar_to is required.
+	Q *string `form:"q,omitempty" json:"q,omitempty"`
+
+	// SimilarTo Only in similar mode; an authorized current indexed asset in the same project.
+	SimilarTo *Ulid                     `form:"similar_to,omitempty" json:"similar_to,omitempty"`
+	AssetType *VersionManifestAssetType `form:"asset_type,omitempty" json:"asset_type,omitempty"`
+
+	// Tag Repeatable exact NFC case-sensitive AND tags.
+	Tag   *[]string `form:"tag,omitempty" json:"tag,omitempty"`
+	Limit *int      `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// XRequestId 客户端请求编号，仅用于日志关联，不参与请求摘要。
+	XRequestId *RequestID `json:"X-Request-Id,omitempty"`
+}
+
+// SearchCandidatesParamsMode defines parameters for SearchCandidates.
+type SearchCandidatesParamsMode string
+
+// ContinueSessionParams defines parameters for ContinueSession.
+type ContinueSessionParams struct {
+	// XRequestId 客户端请求编号，仅用于日志关联，不参与请求摘要。
+	XRequestId *RequestID `json:"X-Request-Id,omitempty"`
+
+	// IdempotencyKey 幂等键，作用域为 (身份, 项目, 命令类型)。同键同摘要返回原结果或进行中的
+	// 202；同键不同摘要 409 IDEMPOTENCY_CONFLICT。新的业务意图必须使用新键。
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
 // EndCurrentSessionParams defines parameters for EndCurrentSession.
 type EndCurrentSessionParams struct {
 	// XRequestId 客户端请求编号，仅用于日志关联，不参与请求摘要。
@@ -7909,6 +8037,9 @@ type PostRightsCancelJSONRequestBody = M2ProvenanceCancelAssertionRequest
 
 // AppendRightsEvidenceJSONRequestBody defines body for AppendRightsEvidence for application/json ContentType.
 type AppendRightsEvidenceJSONRequestBody = RightsEvidenceRequest
+
+// ContinueSessionJSONRequestBody defines body for ContinueSession for application/json ContentType.
+type ContinueSessionJSONRequestBody = ContinueSessionRequest
 
 // ExchangeSessionJSONRequestBody defines body for ExchangeSession for application/json ContentType.
 type ExchangeSessionJSONRequestBody = SessionRequest

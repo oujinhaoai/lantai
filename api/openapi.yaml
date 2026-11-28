@@ -1646,6 +1646,97 @@ paths:
         default:
           $ref: '#/components/responses/Error'
       summary: endCurrentSession
+  /api/v1/search/candidates:
+    get:
+      operationId: searchCandidates
+      description: Bounded same-project candidate discovery over current authorized descriptive metadata. Scores are lexical, not semantic vector similarity. Exact version reads and use permissions remain separate. No cursor; complete/truncated describe the bounded scan of the indexed project, not all committed facts.
+      parameters:
+        - $ref: '#/components/parameters/RequestID'
+        - in: query
+          name: project_id
+          required: true
+          schema:
+            $ref: ../schemas/common/v1/defs.schema.json#/$defs/ulid
+        - in: query
+          name: mode
+          required: true
+          schema:
+            type: string
+            enum: [terms, similar]
+        - in: query
+          name: q
+          schema:
+            type: string
+            maxLength: 512
+          description: Literal words or lexical similarity query; exactly one of q and similar_to is required.
+        - in: query
+          name: similar_to
+          schema:
+            $ref: ../schemas/common/v1/defs.schema.json#/$defs/ulid
+          description: Only in similar mode; an authorized current indexed asset in the same project.
+        - in: query
+          name: asset_type
+          schema:
+            $ref: ../schemas/catalog/v1/manifest.schema.json#/$defs/asset_type
+        - in: query
+          name: tag
+          style: form
+          explode: true
+          description: Repeatable exact NFC case-sensitive AND tags.
+          schema:
+            type: array
+            maxItems: 64
+            items:
+              type: string
+              minLength: 1
+              maxLength: 64
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 20
+            default: 20
+      responses:
+        "200":
+          description: Ranked authorized candidates
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CandidatePage'
+        default:
+          $ref: '#/components/responses/Error'
+      summary: searchCandidates
+  /api/v1/sessions/continue:
+    post:
+      operationId: continueSession
+      description: Explicit short continuation of an ordinary project-bound Agent CLI session using its original still-valid credential. Never extends the credential, changes scope or transfers a human grant. Replay returns metadata only.
+      parameters:
+        - $ref: '#/components/parameters/RequestID'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ContinueSessionRequest'
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ContinueSessionResponse'
+          description: Session issued once
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ContinueSessionResponse'
+          description: Original receipt, no token re-delivery
+        default:
+          $ref: '#/components/responses/Error'
+      security: []
+      summary: continueSession
   /api/v1/sessions/exchange:
     post:
       operationId: exchangeSession
@@ -5547,6 +5638,62 @@ components:
         - state
         - description
       type: object
+    CandidateItem:
+      additionalProperties: false
+      properties:
+        asset_id:
+          $ref: ../schemas/common/v1/defs.schema.json#/$defs/ulid
+        project_id:
+          $ref: ../schemas/common/v1/defs.schema.json#/$defs/ulid
+        version_id:
+          $ref: ../schemas/common/v1/defs.schema.json#/$defs/ulid
+        asset_type:
+          $ref: ../schemas/catalog/v1/manifest.schema.json#/$defs/asset_type
+        title:
+          type: string
+        revision:
+          type: integer
+          minimum: 0
+        score:
+          type: integer
+          minimum: 1
+          maximum: 1000
+          description: Deterministic lexical score, not confidence or semantic relevance probability.
+      required: [asset_id, project_id, version_id, asset_type, title, revision, score]
+      type: object
+    CandidatePage:
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          maxItems: 20
+          items:
+            $ref: '#/components/schemas/CandidateItem'
+        method:
+          type: string
+          enum: [literal_terms/v1, character_ngrams/v1]
+        complete:
+          type: boolean
+          description: All identities in the selected index scope were scanned within the fixed budget, not a guarantee that the index contains all committed facts.
+        truncated:
+          type: boolean
+          description: Scan exceeded its identity budget; returned candidates are not a project-wide top-k.
+        state:
+          additionalProperties: false
+          properties:
+            generation:
+              minimum: 0
+              type: integer
+            high_water:
+              minimum: 0
+              type: integer
+            rebuild_start:
+              minimum: 0
+              type: integer
+          required: [generation, high_water, rebuild_start]
+          type: object
+      required: [items, method, complete, truncated, state]
+      type: object
     QueryItem:
       additionalProperties: false
       properties:
@@ -5744,6 +5891,39 @@ components:
         - replayed
         - result
       type: object
+    ContinueSessionRequest:
+      additionalProperties: false
+      properties:
+        token:
+          type: string
+          writeOnly: true
+        previous_session_id:
+          $ref: ../schemas/common/v1/defs.schema.json#/$defs/ulid
+        ttl_seconds:
+          type: integer
+          minimum: 1
+          maximum: 3600
+      required:
+        - token
+        - previous_session_id
+        - ttl_seconds
+      type: object
+    ContinueSessionResponse:
+      additionalProperties: false
+      properties:
+        token:
+          type: string
+        operation_id:
+          $ref: ../schemas/common/v1/defs.schema.json#/$defs/ulid
+        replayed:
+          type: boolean
+        session:
+          $ref: '#/components/schemas/SessionInfo'
+      required:
+        - operation_id
+        - replayed
+        - session
+      type: object
     SessionInfo:
       additionalProperties: false
       properties:
@@ -5754,6 +5934,8 @@ components:
         channel:
           type: string
         created_at:
+          $ref: ../schemas/common/v1/defs.schema.json#/$defs/timestamp
+        credential_expires_at:
           $ref: ../schemas/common/v1/defs.schema.json#/$defs/timestamp
         credential_id:
           $ref: ../schemas/common/v1/defs.schema.json#/$defs/ulid
