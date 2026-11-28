@@ -69,3 +69,20 @@ func TestDefinitionRejectsNonFixedShapes(t *testing.T) {
 		t.Fatal("unsupported step kinds are rejected by the schema", err)
 	}
 }
+
+func TestParallelQAOptInValidation(t *testing.T) {
+	d, _ := BuiltinDefinition("create")
+	d.Steps[2].Task.Criteria = []string{"shape"}
+	extra := StepDef{Key: "qa_color", Kind: "task", Task: &TaskStepDef{Type: "qa", Role: "checker", DistinctFrom: "produce", Criteria: []string{"color"}}}
+	d.Steps = append(d.Steps[:3], extra, d.Steps[3], d.Steps[4])
+	for _, c := range []struct {
+		version         int
+		parallel, valid bool
+	}{{1, false, false}, {1, true, false}, {2, false, false}, {2, true, true}} {
+		d.Version, d.ParallelQA = c.version, c.parallel
+		_, _, err := ParseDefinition(d)
+		if (err == nil) != c.valid {
+			t.Fatalf("version %d parallel %t: %v", c.version, c.parallel, err)
+		}
+	}
+}

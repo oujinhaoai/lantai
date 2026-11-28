@@ -6,7 +6,7 @@
 
 `tasks` 签发 Task/Seat/Attempt 和任务 fence。`agent_execution` 在 runtime 保存 TaskRun、步骤、工具 intent/receipt、检查点、预算、人机问答和 admission 历史；它不签发第二套任务租约。`jobs` 在 runtime 保存独立 Job/JobAttempt/作业租约；`node` 保存带会话与过期时间的能力观测。`extensions` 管理内置检查器与已启用外部包的一次性进程及其准入、熔断和最终门禁（见[扩展包治理](extension-governance.md)）。台账仍是候选提交、审定和发布真源。
 
-`GET /api/v1/meta` 列出已组装能力；`GET /api/v1/task-runs/capabilities` 返回实际手动 adapter 的能力。当前支持 `manual_cli` 1.0.0、幂等 start/lookup、portable_artifacts/restart_safe 检查点格式 1、revoke_only 取消。managed_runner、自动触发、常驻控制和网页仍未启用；外部包只有经 T09 静态导入、台账审定与 HumanGrant 启用后才作为一次性检查器或本机命令运行。
+`GET /api/v1/meta` 列出已组装能力；`GET /api/v1/task-runs/capabilities` 返回实际手动 adapter 的能力。当前支持 `manual_cli` 1.0.0、幂等 start/lookup、portable_artifacts/restart_safe 检查点格式 1、revoke_only 取消。managed_runner、自动触发、常驻控制仍未启用；另有显式本机[受控文稿 Runner](production-runner.md) 和[并行质检汇合](parallel-qa.md)，不改变原服务端协议；外部包只有经 T09 静态导入、台账审定与 HumanGrant 启用后才作为一次性检查器或本机命令运行。
 
 手动会话不会自动调用模型，也不能保证用户在外部模型软件上的网络、token 或进程隔离。网络/工具声明限制接受的执行记录；模型调用、工具调用、墙钟与产物预算由观测和服务器接受边界核验。精确 token 计量与强制终止外部会话不受支持，不能将它们申报成已具备能力。执行档案允许 manual_cli 省略 `activation_snapshot`；managed_runner 仍必须提供。无插件生成来源的候选可省略 `producer`，但不能捏造与已提交 manifest 不符的来源。
 

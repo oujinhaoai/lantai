@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/oujinhaoai/lantai/raw/main/schemas/tasks/v1/flow-definition.schema.json",
   "title": "lantai.flow-definition/v1",
-  "description": "M2 固定顺序业务流程定义，作为 config 资产清单 metadata.flow_definition 保存并按精确版本固定；只允许 制作 →（检查）→（质检）→ 审定 → 发布，结构顺序另由 workflow 校验。",
+  "description": "固定生产流程；默认保持 M2 顺序，版本 2+ 可显式选择 2–4 个独立 QA 并行并全通过汇合；结构顺序与汇合由 workflow 校验。",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -36,10 +36,14 @@
     "steps": {
       "type": "array",
       "minItems": 3,
-      "maxItems": 5,
+      "maxItems": 8,
       "items": {
         "$ref": "#/$defs/step"
       }
+    },
+    "parallel_qa": {
+      "type": "boolean",
+      "description": "显式 version 2+ 质检并行全通过汇合，缺省 false"
     }
   },
   "$defs": {
@@ -115,6 +119,17 @@
                 "P2",
                 "P3"
               ]
+            },
+            "criteria": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 8,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              },
+              "description": "仅 parallel_qa 分支使用的固定质检条件"
             }
           }
         },
@@ -270,5 +285,36 @@
         }
       ]
     }
-  }
+  },
+  "allOf": [
+    {
+      "if": {
+        "required": [
+          "parallel_qa"
+        ],
+        "properties": {
+          "parallel_qa": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "version": {
+            "minimum": 2
+          },
+          "steps": {
+            "minItems": 5
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "steps": {
+            "maxItems": 5
+          }
+        }
+      }
+    }
+  ]
 }

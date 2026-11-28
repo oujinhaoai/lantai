@@ -39,6 +39,20 @@ type ReviewExecution interface {
 	VerifyEvidence(context.Context, authz.Context, commit.Committed, ids.ID, ReviewEvidenceInput, bool) error
 	CheckApplicable(context.Context, authz.Context, commit.Committed, ids.ID, ReviewEvidenceInput, ids.ID) error
 }
+
+// FlowEvidenceRequirements optionally narrows a review to the complete set
+// required by its owning business flow.
+type FlowEvidenceRequirements interface {
+	RequireFlowEvidence(context.Context, authz.Context, commit.Committed, ReviewFlow, []ids.ID) error
+}
+
+func (s *FileReviewSources) RequireFlowEvidence(ctx context.Context, who authz.Context, v commit.Committed, f ReviewFlow, ids []ids.ID) error {
+	if x, ok := s.execution.(FlowEvidenceRequirements); ok {
+		return x.RequireFlowEvidence(ctx, who, v, f, ids)
+	}
+	return nil
+}
+
 type ReviewProducerVerifier interface {
 	VerifyProducer(context.Context, storage.Producer) error
 }

@@ -85,6 +85,12 @@ MCP 补充任务管理、显式 Flow 派发、Run 取消/对账、Job 操作与�
 
 新增 `asset metadata plan/apply` 与对应 MCP 批量著录工具：逐资产冻结原 revision/patch，复用原条件 PATCH 和独立稳定 key，保留部分/冲突并重读核验当前结果；见[批量著录](docs/contracts/metadata-batches.md)。
 
+固定业务 Flow 另提供显式版本 2+ 的[并行质检汇合](docs/contracts/parallel-qa.md)：2–4 个独立 checker 分支、全结束后返工或全通过后真人审定；旧顺序定义及显式派发维持不变。
+
+显式本机 `runner comfy` 提供[固定素材 ComfyUI 生产回收](docs/contracts/comfy-production.md) 首切片：固定工作集、单次渲染 attempt、对账、技术质检与来源绑定入藏；归档幂等不等同渲染去重，真实模型/GPU 另验。
+
+显式本机 `runner text` 提供[受控文稿 Runner](docs/contracts/production-runner.md) 首个切片：选择单一新文稿任务，使用隔离 Hermes 文本调用，沿用服务端租约、预算观察、检查点及提交；默认无自动扫描、无托管宿主、人审不变。
+
 `asset dependencies` / MCP `dependency_analyze` 为明确选中的 OBJ/MTL/ComfyUI 文本提供有界、摘要绑定的依赖候选，保留未知项且不加载外部内容；见[选定依赖分析](docs/contracts/selected-dependencies.md)。
 
 CLI/MCP 已提供私人固定工作集记录的列举、保存/重开、原状态返库和显式采纳；旧引用保持固定，实际核心回执与当前用途复验后才准备新记录，见[工作集契约](docs/contracts/workset.md#私人工作集记录与明确返库)。

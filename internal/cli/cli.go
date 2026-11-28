@@ -23,7 +23,7 @@ import (
 )
 
 func Names() []string {
-	return []string{"capabilities", "meta", "login", "whoami", "session", "identity", "project", "types", "upload", "push", "commit", "show", "versions", "pull", "metadata", "search", "operation", "task", "flow", "run", "job", "node", "message", "review", "rights", "evidence", "trash", "human", "context", "events", "resync", "inbox", "plugin", "ext", "asset", "download-link", "backups", "management", "milestone", "recovery", "instance"}
+	return []string{"capabilities", "meta", "login", "whoami", "session", "identity", "project", "types", "upload", "push", "commit", "show", "versions", "pull", "metadata", "search", "operation", "task", "flow", "run", "runner", "job", "node", "message", "review", "rights", "evidence", "trash", "human", "context", "events", "resync", "inbox", "plugin", "ext", "asset", "download-link", "backups", "management", "milestone", "recovery", "instance"}
 }
 func Help() string {
 	return `远程命令：capabilities | meta | login | whoami | session exchange/setup/end | identity challenge/verify/execute/principal/members/enroll/password/confirm | project list/show/create | types | upload [status/cancel/check] | push | commit | show | versions | pull | metadata get/set | search | operation
@@ -35,6 +35,8 @@ show/pull --asset ID --version ID（或 --ref lantai://...）；pull --directory
 pull --purpose：archive_review（默认）| reference | production | generative_input | raw_export；用途须经服务端权利与授权校验。
 项目创建、commit、metadata set 必须显式 --idempotency-key KEY；metadata set 还需 --if-match '"REVISION"'。
 协作命令：task | flow | run | job | node | message | review | rights | evidence | trash | human | context | events | resync | inbox。
+受控文稿：runner text --input PLAN.json --state PRIVATE_DIRECTORY；仅显式选定单文稿任务与隔离本机 Hermes。
+固定 ComfyUI：runner comfy --input PLAN.json --directory ISOLATED_RUNTIME --state PRIVATE_DIRECTORY。
 里程碑：milestone list/set/progress --project ID；set --input REQUEST --idempotency-key KEY；progress --id MILESTONE。
 扩展：plugin import/list/enablements/probe/commands（启停经 human prepare 的 extension_enable/extension_disable）；
 ext install --package DIR --registry FILE | ext list | ext remove --plugin ID | ext run <plugin-id> <command> --registry FILE --output DIR [--input-file F] [--arg A]。
@@ -148,7 +150,7 @@ func run(ctx context.Context, args []string) (client.Response, error) {
 	action := ""
 	if len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
 		switch command {
-		case "session", "identity", "project", "upload", "metadata", "task", "flow", "run", "job", "node", "message", "review", "rights", "evidence", "trash", "human", "context", "events", "resync", "inbox", "plugin", "backups", "management", "milestone", "instance":
+		case "session", "identity", "project", "upload", "metadata", "task", "flow", "run", "runner", "job", "node", "message", "review", "rights", "evidence", "trash", "human", "context", "events", "resync", "inbox", "plugin", "backups", "management", "milestone", "instance":
 			action = rest[0]
 			rest = rest[1:]
 		}
@@ -313,6 +315,8 @@ func execute(ctx context.Context, c *client.Client, command, action string, o op
 		return c.Do(ctx, method, path, body, opts)
 	}
 	switch command {
+	case "runner":
+		return textRunnerCommand(ctx, c, action, o)
 	case "management":
 		return managementCommand(ctx, c, action, o)
 	case "capabilities":

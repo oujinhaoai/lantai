@@ -86,6 +86,12 @@ Collaboration MCP covers inbox acknowledgments, complete resync, review targets,
 
 New `asset metadata plan/apply` and matching MCP tools freeze each selected asset's original revision/patch, reuse conditional PATCH with independent stable keys, retain partial/conflict rows, and freshly verify current results. See [metadata batches](docs/contracts/metadata-batches.md) (Chinese).
 
+Fixed business flows also support [opt-in parallel QA joins](docs/contracts/parallel-qa.md) (Chinese) in definition versions 2+: two to four independent checker branches, all-terminal rework or all-pass human review. Original sequential definitions and explicit dispatch remain unchanged.
+
+The opt-in local `runner comfy` provides [fixed-input ComfyUI production return](docs/contracts/comfy-production.md) (Chinese): fixed worksets, a single recorded render attempt, reconciliation, technical QA and provenance-bound archive. Archive idempotency is not render deduplication; real models/GPU require separate testing.
+
+The opt-in local `runner text` provides a [bounded text production runner](docs/contracts/production-runner.md) (Chinese): select one new document task, use an isolated Hermes text call and retain server leases, observed budgets, checkpoints and submission. No automatic scanning or managed host is enabled; human review remains unchanged.
+
 `asset dependencies` / MCP `dependency_analyze` provide bounded, hash-bound dependency candidates for explicitly selected OBJ/MTL/ComfyUI text. Unknown items remain unresolved and external contents are never loaded. See [selected dependency analysis](docs/contracts/selected-dependencies.md) (Chinese).
 
 CLI/MCP provide private fixed-workset record discovery, save/reopen, original-state return and explicit adoption. Existing references stay pinned; actual core receipts and current purposes are checked before preparing a new record. See the [workset contract](docs/contracts/workset.md#私人工作集记录与明确返库) (Chinese).

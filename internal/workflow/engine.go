@@ -370,6 +370,25 @@ func (w *Service) onTask(ctx context.Context, tx *sql.Tx, r *flowRow, s *stepRow
 				return nil, err
 			}
 		}
+		if r.meta.Definition.ParallelQA {
+			if s.meta.ProductionRound != r.meta.ProductionRound || !activeFlow(r.flow.State) && r.flow.State != "paused" {
+				return nil, nil
+			}
+			if view.Attempt == nil || !f.qaEvidence.Valid() || !op.Valid() {
+				return w.fail(r, "parallel_qa_missing_authority"), nil
+			}
+			s.meta.QAEvidenceID, s.meta.QAActorID = f.qaEvidence, view.Attempt.PrincipalID
+			s.run.AuthorityOperationID = op
+			s.meta.Outcome = "qa_" + view.Meta.Completion.Verdict
+			terminal := tc.StepState("failed")
+			if view.Meta.Completion.Verdict == "pass" {
+				terminal = "completed"
+			}
+			if err := toTerminal(s, terminal); err != nil {
+				return nil, err
+			}
+			return w.joinParallelQA(ctx, tx, r, f)
+		}
 		if view.Meta.Completion.Verdict == "pass" && f.qaEvidence != "" {
 			s.run.AuthorityOperationID = op
 			if err := transition(s, "completed"); err != nil {
@@ -399,6 +418,7 @@ func (w *Service) onProduce(ctx context.Context, tx *sql.Tx, r *flowRow, s *step
 		r.meta.Reworks++
 		r.meta.ProductionRound = view.Meta.Round
 		r.meta.Subject, r.meta.CheckEvidence, r.meta.QAEvidenceID, r.meta.ReviewTargetID = nil, []ids.ID{}, "", ""
+		r.meta.QAEvidenceIDs = nil
 		next, err := w.newStep(ctx, tx, r, s.run.StepKey, "running")
 		if err != nil {
 			return nil, err
@@ -501,7 +521,7 @@ func (w *Service) onReview(ctx context.Context, tx *sql.Tx, r *flowRow, typ stri
 		if err := transition(s, "failed"); err != nil {
 			return nil, err
 		}
-		r.meta.Rounds = append(r.meta.Rounds, ProductionRecord{Round: r.meta.ProductionRound, Subject: r.meta.Subject, Outcome: "rejected", Authority: rv.OperationID, Evidence: r.meta.CheckEvidence, At: clock.Format(w.now())})
+		r.meta.Rounds = append(r.meta.Rounds, ProductionRecord{Round: r.meta.ProductionRound, Subject: r.meta.Subject, Outcome: "rejected", Authority: rv.OperationID, Evidence: append(slices.Clone(r.meta.CheckEvidence), r.meta.QAEvidenceIDs...), At: clock.Format(w.now())})
 		if _, err := w.enqueue(ctx, tx, r, r.latest(w.produceKey(r)), "tasks.cancel", "cancel:rejected", taskCancel{TaskID: r.meta.ProduceTaskID, Reason: "review rejected"}); err != nil {
 			return nil, err
 		}
@@ -564,7 +584,7 @@ func (w *Service) maybeComplete(r *flowRow) []note {
 	if p == nil || pub == nil || p.run.State != "completed" || pub.run.State != "completed" || !activeFlow(r.flow.State) {
 		return nil
 	}
-	r.meta.Rounds = append(r.meta.Rounds, ProductionRecord{Round: r.meta.ProductionRound, Subject: r.meta.Subject, Outcome: "published", Authority: pub.run.AuthorityOperationID, Evidence: r.meta.CheckEvidence, At: clock.Format(w.now())})
+	r.meta.Rounds = append(r.meta.Rounds, ProductionRecord{Round: r.meta.ProductionRound, Subject: r.meta.Subject, Outcome: "published", Authority: pub.run.AuthorityOperationID, Evidence: append(slices.Clone(r.meta.CheckEvidence), r.meta.QAEvidenceIDs...), At: clock.Format(w.now())})
 	r.flow.State = "completed"
 	return []note{{"flow.completed", map[string]any{"version_id": r.meta.ApprovedVersion}}}
 }
@@ -590,7 +610,7 @@ func (w *Service) block(s *stepRow, r *flowRow, reason string) []note {
 
 // rework 以退回依据开启制作任务的新轮次；超过定义的返工上限则流程失败。
 func (w *Service) rework(ctx context.Context, tx *sql.Tx, r *flowRow, authority ids.ID, reason string, f facts) ([]note, error) {
-	r.meta.Rounds = append(r.meta.Rounds, ProductionRecord{Round: r.meta.ProductionRound, Subject: r.meta.Subject, Outcome: reason, Authority: authority, Evidence: slices.Clone(r.meta.CheckEvidence), At: clock.Format(w.now())})
+	r.meta.Rounds = append(r.meta.Rounds, ProductionRecord{Round: r.meta.ProductionRound, Subject: r.meta.Subject, Outcome: reason, Authority: authority, Evidence: append(slices.Clone(r.meta.CheckEvidence), r.meta.QAEvidenceIDs...), At: clock.Format(w.now())})
 	if r.meta.Reworks >= r.meta.Definition.maxRework() {
 		return w.fail(r, "rework_limit"), nil
 	}
@@ -610,7 +630,23 @@ func (w *Service) startNext(ctx context.Context, tx *sql.Tx, r *flowRow, after s
 	if i <= 0 || i >= len(r.meta.Definition.Steps) {
 		return nil, nil
 	}
-	_, err := w.startStep(ctx, tx, r, r.meta.Definition.Steps[i].Key, f)
+	def := r.meta.Definition.Steps[i]
+	if r.meta.Definition.ParallelQA && def.Kind == "task" && def.Task.Type == "qa" {
+		for ; i < len(r.meta.Definition.Steps); i++ {
+			branch := r.meta.Definition.Steps[i]
+			if branch.Kind != "task" || branch.Task.Type != "qa" {
+				break
+			}
+			if old := r.latest(branch.Key); old != nil && old.meta.ProductionRound == r.meta.ProductionRound {
+				continue
+			}
+			if _, err := w.startStep(ctx, tx, r, branch.Key, f); err != nil {
+				return nil, err
+			}
+		}
+		return nil, nil
+	}
+	_, err := w.startStep(ctx, tx, r, def.Key, f)
 	return nil, err
 }
 
@@ -641,6 +677,7 @@ func (w *Service) startStep(ctx context.Context, tx *sql.Tx, r *flowRow, key str
 		if r.meta.QAEvidenceID != "" {
 			evidence = append(evidence, r.meta.QAEvidenceID)
 		}
+		evidence = append(evidence, r.meta.QAEvidenceIDs...)
 		_, err = w.enqueue(ctx, tx, r, s, "ledger.submit_review", "submit", ledger.SubmitReview{ProjectID: r.flow.ProjectID, VersionID: r.meta.Subject.Ref.VersionID, ExpectedRevision: f.vcRevision, ProfileRef: r.meta.ProfileRef, EvidenceIDs: evidence, Flow: r.meta.Subject.Flow})
 	case "publish":
 		_, err = w.enqueue(ctx, tx, r, s, "ledger.run_publication", "publish", publishPayload{AssetID: r.meta.SubjectAssetID, VersionID: r.meta.ApprovedVersion, ReviewID: r.meta.ReviewID})
@@ -662,6 +699,10 @@ func (w *Service) taskRequest(r *flowRow, def StepDef, s *stepRow) tasks.CreateR
 		Role: def.Task.Role, DueAt: t.DueAt, FlowID: r.flow.ID, StepRunID: s.run.ID}
 	if def.Task.Type == "qa" {
 		req.Title = "QA: " + t.Title
+		if r.meta.Definition.ParallelQA {
+			req.Title = "QA " + def.Key
+			req.AcceptanceCriteria = slices.Clone(def.Task.Criteria)
+		}
 		req.Subject = r.meta.Subject
 		return req
 	}
