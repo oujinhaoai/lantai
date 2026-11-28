@@ -322,18 +322,22 @@ func attemptRef(f *flowEnv, id ids.ID, a tasks.Attempt) tasks.AttemptRef {
 
 // qa 以独立质检者完成一轮质检：领取、登记报告证据、交付并按证据完成任务。
 func (f *flowEnv) qa(flow ids.ID, verdict string) {
+	f.qaByKey(flow, "qa", f.checker, verdict)
+}
+
+func (f *flowEnv) qaByKey(flow ids.ID, key string, checker authz.Context, verdict string) {
 	f.t.Helper()
 	ctx := f.t.Context()
 	v := f.flow(flow)
-	qaTask := f.latest(v, "qa").StepRun.TaskIDs[0]
-	a := f.claim(f.checker, qaTask)
+	qaTask := f.latest(v, key).StepRun.TaskIDs[0]
+	a := f.claim(checker, qaTask)
 	subject := v.Meta.Subject
 	in := ledger.ReviewEvidenceInput{ProjectID: f.project.ProjectID, Ref: subject.Ref, ManifestDigest: f.versionOf(subject.Ref).ManifestDigest, Flow: subject.Flow, Kind: "qa_report", QA: &ledger.QAReport{Tool: "synthetic-viewer", ToolVersion: "1.0", Observations: "silhouette and naming inspected", Verdict: verdict}}
-	evidence, err := f.source.AppendEvidence(ctx, f.checker, f.key(), in)
+	evidence, err := f.source.AppendEvidence(ctx, checker, f.key(), in)
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	if _, err = f.tasks.Submit(ctx, f.checker, f.key(), tasks.SubmitRequest{AttemptRef: attemptRef(f, qaTask, a)}); err != nil {
+	if _, err = f.tasks.Submit(ctx, checker, f.key(), tasks.SubmitRequest{AttemptRef: attemptRef(f, qaTask, a)}); err != nil {
 		f.t.Fatal(err)
 	}
 	var op ids.ID
@@ -341,7 +345,7 @@ func (f *flowEnv) qa(flow ids.ID, verdict string) {
 		f.t.Fatal(err)
 	}
 	t := f.task(qaTask)
-	if _, err = f.tasks.Complete(ctx, f.checker, f.key(), tasks.CompleteRequest{TaskRef: tasks.TaskRef{ProjectID: f.project.ProjectID, TaskID: qaTask, ExpectedRevision: t.Task.Revision}, AuthorityOperationID: op}); err != nil {
+	if _, err = f.tasks.Complete(ctx, checker, f.key(), tasks.CompleteRequest{TaskRef: tasks.TaskRef{ProjectID: f.project.ProjectID, TaskID: qaTask, ExpectedRevision: t.Task.Revision}, AuthorityOperationID: op}); err != nil {
 		f.t.Fatal(err)
 	}
 }

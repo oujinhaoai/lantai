@@ -3,6 +3,7 @@ package workflow
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 
 	"github.com/oujinhaoai/lantai/internal/contract/canonjson"
 	"github.com/oujinhaoai/lantai/internal/contract/digest"
@@ -14,11 +15,12 @@ import (
 // Definition 是 lantai.flow-definition/v1：作为 config 资产清单的
 // metadata.flow_definition 保存，流程实例按精确版本与摘要固定。
 type Definition struct {
-	Contract string    `json:"contract"`
-	Key      string    `json:"key"`
-	Version  int       `json:"version"`
-	Kind     string    `json:"kind"`
-	Steps    []StepDef `json:"steps"`
+	Contract   string    `json:"contract"`
+	Key        string    `json:"key"`
+	Version    int       `json:"version"`
+	Kind       string    `json:"kind"`
+	Steps      []StepDef `json:"steps"`
+	ParallelQA bool      `json:"parallel_qa,omitempty"`
 }
 
 type StepDef struct {
@@ -35,6 +37,7 @@ type TaskStepDef struct {
 	Checkout     string        `json:"checkout,omitempty"`
 	DistinctFrom string        `json:"distinct_from,omitempty"`
 	Priority     string        `json:"priority,omitempty"`
+	Criteria     []string      `json:"criteria,omitempty"`
 }
 
 type JobStepDef struct {
@@ -74,8 +77,7 @@ func ParseDefinition(v any) (Definition, digest.Digest, error) {
 	return d, digest.Of(raw), nil
 }
 
-// validate 只接受 制作 →（检查 job）→（质检 qa，独立于制作）→ 审定 → 发布。
-// 并行、分支、汇合与子流程属于 M3 后续范围，明确拒绝。
+// validate 保持旧固定链，并允许显式 version 2+ 的有限 QA 全通过汇合。
 func (d Definition) validate() error {
 	bad := func(reason string) error {
 		return errcode.New(errcode.UnsupportedCapability, "").WithDetails(errcode.Detail{Reason: reason})
@@ -89,7 +91,7 @@ func (d Definition) validate() error {
 	}
 	i := 0
 	first := d.Steps[0]
-	if first.Kind != "task" || first.Task.Type == "qa" {
+	if first.Kind != "task" || first.Task.Type == "qa" || len(first.Task.Criteria) != 0 {
 		return bad("first_step_must_produce")
 	}
 	if d.Kind == "modify" && (first.Task.Checkout == "" || first.Task.Checkout == "none") {
@@ -99,12 +101,28 @@ func (d Definition) validate() error {
 	if i < len(d.Steps) && d.Steps[i].Kind == "job" {
 		i++
 	}
-	if i < len(d.Steps) && d.Steps[i].Kind == "task" {
+	qaCount := 0
+	for i < len(d.Steps) && d.Steps[i].Kind == "task" {
 		qa := d.Steps[i].Task
-		if qa.Type != "qa" || qa.DistinctFrom != first.Key || qa.Checkout != "" && qa.Checkout != "none" {
+		if qa.Type != "qa" || qa.DistinctFrom != first.Key || (qa.Checkout != "" && qa.Checkout != "none") {
 			return bad("qa_step_must_be_independent_of_production")
 		}
+		if d.ParallelQA {
+			if qa.Role != identity.RoleChecker || len(qa.Criteria) == 0 || slices.ContainsFunc(qa.Criteria, func(v string) bool { return strings.TrimSpace(v) == "" }) {
+				return bad("parallel_qa_requires_checker_and_fixed_criteria")
+			}
+		} else if len(qa.Criteria) != 0 {
+			return bad("criteria_only_for_parallel_qa")
+		}
+		qaCount++
 		i++
+	}
+	if d.ParallelQA {
+		if d.Version < 2 || qaCount < 2 || qaCount > 4 {
+			return bad("parallel_qa_requires_version_2_and_two_to_four_branches")
+		}
+	} else if qaCount > 1 {
+		return bad("parallel_qa_requires_explicit_opt_in")
 	}
 	if i >= len(d.Steps) || d.Steps[i].Kind != "review" {
 		return bad("review_step_required")

@@ -1840,6 +1840,26 @@
       "reason": "Requires the existing human session, factors or target-bound approval. Adapter availability does not authorize an Agent to use it."
     },
     {
+      "id": "runnerComfy",
+      "cli": [
+        "runner comfy"
+      ],
+      "mcp": [],
+      "skill": [],
+      "classification": "local_only",
+      "reason": "Explicit opt-in fixed workset and local isolated ComfyUI adapter; coordinates existing resource APIs and keeps render reconciliation separate from archive idempotency."
+    },
+    {
+      "id": "runnerText",
+      "cli": [
+        "runner text"
+      ],
+      "mcp": [],
+      "skill": [],
+      "classification": "local_only",
+      "reason": "Explicit opt-in local single-document Hermes text runner over existing task and execution APIs; not a managed host or automatic trigger, and never grants human approval."
+    },
+    {
       "id": "saveBackupSchedule",
       "route": "PUT /api/v1/admin/backups/schedule",
       "cli": [

@@ -338,6 +338,11 @@ func (r *Reviews) Submit(ctx context.Context, who authz.Context, key string, in 
 	if err = r.sources.Task(ctx, who, v, in.Flow, "submit"); err != nil {
 		return out, err
 	}
+	if x, ok := r.sources.(FlowEvidenceRequirements); ok {
+		if err = x.RequireFlowEvidence(ctx, who, v, in.Flow, in.EvidenceIDs); err != nil {
+			return out, err
+		}
+	}
 	var profile ProfileSnapshot
 	if in.InitialProfile {
 		if in.ProfileRef != v.Ref(who.InstanceID) {

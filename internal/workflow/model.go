@@ -49,6 +49,7 @@ type FlowMeta struct {
 	Subject         *tasks.Subject     `json:"subject,omitempty"`
 	CheckEvidence   []ids.ID           `json:"check_evidence"`
 	QAEvidenceID    ids.ID             `json:"qa_evidence_id,omitempty"`
+	QAEvidenceIDs   []ids.ID           `json:"qa_evidence_ids,omitempty"`
 	ReviewTargetID  ids.ID             `json:"review_target_id,omitempty"`
 	ReviewID        ids.ID             `json:"review_id,omitempty"`
 	ApprovedVersion ids.ID             `json:"approved_version_id,omitempty"`
@@ -78,6 +79,8 @@ type StepMeta struct {
 	Outcome         string        `json:"outcome,omitempty"`
 	Failure         string        `json:"failure,omitempty"`
 	CommandIDs      []ids.ID      `json:"command_ids"`
+	QAEvidenceID    ids.ID        `json:"qa_evidence_id,omitempty"`
+	QAActorID       ids.ID        `json:"qa_actor_id,omitempty"`
 }
 
 type stepRow struct {

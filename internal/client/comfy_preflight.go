@@ -341,5 +341,5 @@ func comfyReceiptInventory(r WorksetReceipt) (map[string]ComfyPreflightMatch, ma
 }
 
 func comfySafeImageNode(name string) bool {
-	return slices.Contains([]string{"ImageScale", "ImageScaleBy", "SaveImage", "PreviewImage", "EmptyImage", "ImageBatch", "InvertImage", "ImagePadForOutpaint", "ImageCrop"}, name)
+	return slices.Contains([]string{"ImageScale", "ImageScaleBy", "SaveImage", "PreviewImage", "EmptyImage", "ImageBatch", "InvertImage", "ImagePadForOutpaint", "ImageCrop", "CLIPTextEncode", "EmptyLatentImage", "KSampler", "VAEDecode"}, name)
 }
