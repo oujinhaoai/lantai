@@ -99,7 +99,11 @@ MCP 补充任务管理、显式 Flow 派发、Run 取消/对账、Job 操作与�
 
 CLI/MCP 已提供私人固定工作集记录的列举、保存/重开、原状态返库和显式采纳；旧引用保持固定，实际核心回执与当前用途复验后才准备新记录，见[工作集契约](docs/contracts/workset.md#私人工作集记录与明确返库)。
 
-固定版本比较、PNG/JPEG/WebP缩略图与PNG代理、受限OBJ结构/线框和Unicode工作集TAR已有CLI/MCP[有界派生入口](docs/contracts/asset-derivations.md)；实际源授权与字节重验，产物和完整回执私有保存，拒绝后不自动换用途。
+素材详情提供显式本地 MP4/WebM 三个定点帧、PCM16 WAV 峰值波形和受限内嵌 GLB 网格线框；冻结版本比较后可选择共同图片并排。按当前用途检查、完整 SHA 与有界处理，仅本页查看，不自动入藏或审定，不提供真实 DCC/GPU 渲染及通用转码。见[媒体派生](docs/contracts/asset-derivations.md)。
+
+现行完整备份格式和独立恢复不变；管理员本机 `backup-evaluate` 只读核验两份同实例/代次完整包或兼容快照，估算相同不可变 CAS 字节，未建立增量备份链或复用存储。见[增量备份评估](docs/design/incremental-backup-evaluation.md)。
+
+固定版本比较、PNG/JPEG/WebP缩略图与PNG代理、受限OBJ/内嵌GLB结构与线框、PCM16 WAV峰值、固定两版图像并排及Unicode工作集TAR已有CLI/MCP[有界派生入口](docs/contracts/asset-derivations.md)；实际源授权与字节重验，产物和完整回执私有保存，拒绝后不自动换用途。
 
 新目标恢复控制和恢复后所选版本证据已有[CLI入口](docs/contracts/recovery-clients.md)，复用原安装认领、本人因素和HumanOnly实例读取；证据来自真实核心回执及实际逐文件检查，历史重开不恢复当前通过结论。
 

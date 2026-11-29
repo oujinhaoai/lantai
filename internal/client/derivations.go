@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -33,14 +34,15 @@ type DerivationSource struct {
 	Path string `json:"path"`
 }
 type DerivationInput struct {
-	Schema  string            `json:"schema"`
-	Action  string            `json:"action"`
-	Purpose string            `json:"purpose"`
-	Source  *DerivationSource `json:"source,omitempty"`
-	Before  *FixedVersionRef  `json:"before,omitempty"`
-	After   *FixedVersionRef  `json:"after,omitempty"`
-	Workset *WorksetInput     `json:"workset,omitempty"`
-	Edge    int               `json:"edge,omitempty"`
+	Schema      string            `json:"schema"`
+	Action      string            `json:"action"`
+	Purpose     string            `json:"purpose"`
+	Source      *DerivationSource `json:"source,omitempty"`
+	Before      *FixedVersionRef  `json:"before,omitempty"`
+	After       *FixedVersionRef  `json:"after,omitempty"`
+	Workset     *WorksetInput     `json:"workset,omitempty"`
+	Edge        int               `json:"edge,omitempty"`
+	ComparePath string            `json:"compare_path,omitempty"`
 }
 type DerivationProof struct {
 	FixedVersionRef
@@ -191,6 +193,57 @@ func compareDerivationManifests(before, after derivationManifest) VersionCompari
 	return out
 }
 
+func selectDerivationFile(m derivationManifest, path string, limit int64) (InputFile, error) {
+	if err := worksetPath(path); err != nil {
+		return InputFile{}, err
+	}
+	for _, f := range m.files {
+		if f.Path == path {
+			if f.Size > limit {
+				return InputFile{}, worksetInvalid("selected source exceeds derivation byte budget")
+			}
+			return f, nil
+		}
+	}
+	return InputFile{}, errcode.New(errcode.NotFound, "exact selected file absent from manifest")
+}
+
+func (c *Client) downloadDerivationFile(ctx context.Context, m derivationManifest, f InputFile, purpose, rootPath string, root *os.Root, relative string, limit int64) ([]byte, error) {
+	if err := checkWorksetTarget(root, relative, false); err != nil {
+		return nil, err
+	}
+	linkResponse, err := c.FileDownloadLink(ctx, m.ref.AssetID, m.ref.VersionID, f.Path, purpose)
+	if err != nil {
+		return nil, err
+	}
+	var link DownloadLink
+	if err = linkResponse.Decode(&link); err != nil {
+		return nil, err
+	}
+	if link.SHA256 != f.SHA256 || link.Size != f.Size {
+		return nil, errcode.New(errcode.RefMismatch, "derivation read grant differs from exact manifest")
+	}
+	if err = checkWorksetRoot(rootPath, root); err != nil {
+		return nil, err
+	}
+	if err = c.downloadRoot(ctx, DownloadGrant{URL: link.URL, SHA256: link.SHA256, Size: link.Size, Path: link.Path}, root, relative); err != nil {
+		return nil, err
+	}
+	file, err := root.Open(filepath.FromSlash(relative))
+	if err != nil {
+		return nil, err
+	}
+	raw, err := io.ReadAll(io.LimitReader(contextReader{ctx, file}, limit+1))
+	_ = file.Close()
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(raw)) != f.Size || importSHA(raw) != f.SHA256 {
+		return nil, errcode.New(errcode.HashMismatch, "selected local bytes changed")
+	}
+	return raw, nil
+}
+
 // DeriveTo publishes only to an already pinned, caller-selected private output.
 // Every invocation rechecks remote access and intended purpose before any cached
 // input can produce a new artifact. Outputs never update an asset or approval.
@@ -227,7 +280,58 @@ func (c *Client) DeriveTo(ctx context.Context, in DerivationInput, directory str
 	var recheck []derivationManifest
 	var artifact []byte
 	format := "application/json"
-	if in.Action == "compare" || in.Action == "workset_tar" {
+	if in.Action != "image_compare" && in.ComparePath != "" {
+		return out, worksetInvalid("compare_path is only accepted for image_compare")
+	}
+	if in.Action == "image_compare" {
+		if in.Purpose != "archive_review" || in.Before == nil || in.After == nil || in.Source != nil || in.Workset != nil || in.ComparePath == "" ||
+			in.Before.AssetID != in.After.AssetID || in.Before.VersionID == in.After.VersionID {
+			return out, worksetInvalid("image_compare requires distinct exact versions of one asset, compare_path and archive_review")
+		}
+		edge := in.Edge
+		if edge == 0 {
+			edge = 512
+		}
+		if edge != 320 && edge != 512 && edge != 1024 && edge != 2048 {
+			return out, worksetInvalid("invalid comparison edge")
+		}
+		var manifests [2]derivationManifest
+		var files [2]InputFile
+		for i, ref := range []FixedVersionRef{*in.Before, *in.After} {
+			m, err := c.derivationManifest(ctx, ref, instance)
+			if err != nil {
+				return out, err
+			}
+			f, err := selectDerivationFile(m, in.ComparePath, assettools.ImageBytes)
+			if err != nil {
+				return out, err
+			}
+			manifests[i], files[i] = m, f
+		}
+		var raw [2][]byte
+		for i, side := range []string{"before", "after"} {
+			var err error
+			m, f := manifests[i], files[i]
+			raw[i], err = c.downloadDerivationFile(ctx, m, f, in.Purpose, rootPath, root, side+"/"+f.Path, assettools.ImageBytes)
+			if err != nil {
+				return out, err
+			}
+			out.Inputs = append(out.Inputs, derivationProof(m, []InputFile{f}))
+			m.files = []InputFile{f}
+			recheck = append(recheck, m)
+		}
+		var info [2]assettools.ImageInfo
+		artifact, info, err = assettools.ImagePair(ctx, raw[0], raw[1], edge)
+		if err != nil {
+			return out, err
+		}
+		out.Parameters["compare_path"] = in.ComparePath
+		out.Parameters["edge"] = edge
+		out.Parameters["layout"] = "before_left_after_right"
+		out.Parameters["images"] = info
+		out.Parameters["sampling"] = "nearest_neighbor"
+		format = "image/png"
+	} else if in.Action == "compare" || in.Action == "workset_tar" {
 		if in.Source != nil || in.Edge != 0 {
 			return out, worksetInvalid("whole-version operations cannot include image source/edge")
 		}
@@ -345,70 +449,41 @@ func (c *Client) DeriveTo(ctx context.Context, in DerivationInput, directory str
 		if edge != 320 && edge != 512 && edge != 1024 && edge != 2048 {
 			return out, worksetInvalid("edge must be320,512,1024or2048")
 		}
-		if in.Action != "thumbnail" && in.Action != "proxy" && in.Action != "obj_wireframe" && in.Action != "obj_structure" {
+		if in.Action != "thumbnail" && in.Action != "proxy" && in.Action != "obj_wireframe" && in.Action != "obj_structure" && in.Action != "glb_wireframe" && in.Action != "glb_structure" && in.Action != "wav_waveform" {
 			return out, worksetInvalid("unsupported bounded derivation action")
 		}
-		if err := worksetPath(in.Source.Path); err != nil {
-			return out, err
+		if in.Action == "wav_waveform" && in.Edge != 0 {
+			return out, worksetInvalid("waveform does not accept edge")
 		}
 		m, err := c.derivationManifest(ctx, in.Source.FixedVersionRef, instance)
 		if err != nil {
 			return out, err
 		}
-		var selected *InputFile
-		for i := range m.files {
-			if m.files[i].Path == in.Source.Path {
-				selected = &m.files[i]
-				break
-			}
-		}
-		if selected == nil {
-			return out, errcode.New(errcode.NotFound, "exact selected file absent from manifest")
-		}
 		limit := int64(assettools.ImageBytes)
-		if strings.HasPrefix(in.Action, "obj_") {
+		switch {
+		case strings.HasPrefix(in.Action, "obj_"):
 			limit = assettools.OBJBytes
+		case strings.HasPrefix(in.Action, "glb_"):
+			limit = assettools.GLBBytes
+		case in.Action == "wav_waveform":
+			limit = assettools.WAVBytes
 		}
-		if selected.Size > limit {
-			return out, worksetInvalid("selected source exceeds derivation byte budget")
-		}
-		if err := checkWorksetTarget(root, selected.Path, false); err != nil {
-			return out, err
-		}
-		linkResponse, err := c.FileDownloadLink(ctx, m.ref.AssetID, m.ref.VersionID, selected.Path, in.Purpose)
+		selected, err := selectDerivationFile(m, in.Source.Path, limit)
 		if err != nil {
 			return out, err
 		}
-		var link DownloadLink
-		if err := linkResponse.Decode(&link); err != nil {
-			return out, err
-		}
-		if link.SHA256 != selected.SHA256 || link.Size != selected.Size {
-			return out, errcode.New(errcode.RefMismatch, "derivation read grant differs from exact manifest")
-		}
-		if err := checkWorksetRoot(rootPath, root); err != nil {
-			return out, err
-		}
-		if err := c.downloadRoot(ctx, DownloadGrant{URL: link.URL, SHA256: link.SHA256, Size: link.Size, Path: link.Path}, root, selected.Path); err != nil {
-			return out, err
-		}
-		f, err := root.Open(filepath.FromSlash(selected.Path))
+		raw, err := c.downloadDerivationFile(ctx, m, selected, in.Purpose, rootPath, root, selected.Path, limit)
 		if err != nil {
 			return out, err
 		}
-		raw, err := io.ReadAll(io.LimitReader(contextReader{ctx, f}, limit+1))
-		_ = f.Close()
-		if err != nil {
-			return out, err
-		}
-		if int64(len(raw)) != selected.Size || importSHA(raw) != selected.SHA256 {
-			return out, errcode.New(errcode.HashMismatch, "selected local bytes changed")
-		}
-		out.Inputs = append(out.Inputs, derivationProof(m, []InputFile{*selected}))
-		m.files = []InputFile{*selected}
+		out.Inputs = append(out.Inputs, derivationProof(m, []InputFile{selected}))
+		m.files = []InputFile{selected}
 		recheck = append(recheck, m)
 		out.Parameters["source_path"] = selected.Path
-		out.Parameters["edge"] = edge
+		if in.Action != "wav_waveform" {
+			out.Parameters["edge"] = edge
+		}
+
 		if in.Action == "thumbnail" || in.Action == "proxy" {
 			var info assettools.ImageInfo
 			artifact, info, err = assettools.ImageProxy(ctx, raw, edge)
@@ -416,14 +491,29 @@ func (c *Client) DeriveTo(ctx context.Context, in DerivationInput, directory str
 			out.Parameters["sampling"] = "nearest_neighbor"
 			out.Parameters["orientation"] = "decoded_pixels"
 			format = "image/png"
+		} else if in.Action == "wav_waveform" {
+			var waveform assettools.Waveform
+			waveform, err = assettools.PCM16Waveform(ctx, raw)
+			if err == nil {
+				artifact, err = json.Marshal(waveform)
+				out.Parameters["bins"] = len(waveform.Bins)
+				out.Parameters["sample_rate"] = waveform.SampleRate
+				out.Parameters["channels"] = waveform.Channels
+				out.Parameters["frames"] = waveform.Frames
+			}
 		} else {
 			var wireframe assettools.Wireframe
-			wireframe, err = assettools.ParseOBJ(ctx, raw)
+			if strings.HasPrefix(in.Action, "glb_") {
+				wireframe, err = assettools.ParseGLBWireframe(ctx, raw)
+				out.Parameters["geometry"] = "embedded_raw_mesh_coordinates"
+			} else {
+				wireframe, err = assettools.ParseOBJ(ctx, raw)
+			}
 			if err == nil {
 				out.Parameters["vertices"] = len(wireframe.Vertices)
 				out.Parameters["edges"] = len(wireframe.Edges)
 				out.Parameters["faces"] = wireframe.Faces
-				if in.Action == "obj_structure" {
+				if in.Action == "obj_structure" || in.Action == "glb_structure" {
 					artifact, err = wireframe.JSON()
 				} else {
 					artifact, err = wireframe.SVG(ctx, edge)

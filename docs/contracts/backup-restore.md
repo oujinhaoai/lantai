@@ -24,6 +24,10 @@ lantai backup -home <data-root> -cancel <backup-id>
 
 `backup_id` 即使失败也会输出。已发布 `copying` 的备份续跑同一冻结点，不重新快照。捕获阶段尚未形成共同点的中断会保留旧尝试到相邻 `.incomplete-<id>` 目录，通过持久重置日志重新捕获；绝不混入两次捕获的文件。`COMPLETE` 已写而源 pin 尚未释放时，重试先完整验证再释放。取消与复制串行，确认复制结束后才释放 pin，保留部分文件供诊断。取消的记录不可继续。
 
+## 增量备份只读评估
+
+现有备份仍是完整、独立的保护点。设备管理员可用 `lantai backup-evaluate -baseline <earlier-complete.lantai> -candidate <later-complete.lantai>` 对两份已完成并重新核验的同实例/恢复代次/密钥身份备份统计相同 CAS 原件的理论复用量；兼容旧快照目录。只输出聚合评估，不改变任何备份、数据、审批、保留或恢复格式，不能代替完整备份或实际恢复。方案、计算与未验边界见[增量备份评估](../design/incremental-backup-evaluation.md)。
+
 ## 空目录恢复与凭据处理
 
 ```sh

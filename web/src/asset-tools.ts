@@ -18,11 +18,14 @@ export const objLimits = {
 };
 export function mediaToolFormat(
   path: string,
-): "image" | "obj" | "unsupported-3d" | "none" {
+): "image" | "obj" | "glb" | "wav" | "video" | "unsupported-3d" | "none" {
   const ext = path.split(".").pop()?.toLowerCase() || "";
   if (["png", "jpg", "jpeg", "webp"].includes(ext)) return "image";
   if (ext === "obj") return "obj";
-  return ["glb", "gltf", "fbx", "blend", "usd", "usdz", "mtl"].includes(ext)
+  if (ext === "glb") return "glb";
+  if (ext === "wav") return "wav";
+  if (ext === "mp4" || ext === "webm") return "video";
+  return ["gltf", "fbx", "blend", "usd", "usdz", "mtl"].includes(ext)
     ? "unsupported-3d"
     : "none";
 }

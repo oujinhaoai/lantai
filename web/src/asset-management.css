@@ -113,3 +113,35 @@
 .asset-tools .proxy-size-option input {
   width: auto;
 }
+
+.media-review-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: 0.75rem;
+  margin-block: 1rem;
+}
+.media-review-grid figure,
+.waveform-preview {
+  margin: 0;
+  min-width: 0;
+}
+.media-review-grid img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border: 1px solid var(--line, #cbd4cf);
+}
+.waveform-preview svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: #f2f5f4;
+}
+.waveform-axis {
+  stroke: #94aaa0;
+  stroke-width: 1;
+}
+.waveform-peak {
+  stroke: #235b4e;
+  stroke-width: 1.5;
+}

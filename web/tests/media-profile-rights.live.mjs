@@ -301,7 +301,7 @@ try {
       version: exact.version,
     });
   }
-  assert.equal(mediaToolFormat("synthetic.glb"), "unsupported-3d");
+  assert.equal(mediaToolFormat("synthetic.glb"), "glb");
   assert.equal(mediaToolFormat("synthetic.fbx"), "unsupported-3d");
   assert.equal(mediaToolFormat("synthetic.svg"), "none");
   const selected = cases[0];

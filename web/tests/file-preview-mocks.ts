@@ -26,6 +26,10 @@ export async function previewMocks(page: Page) {
     "utf8",
   );
   const policy = caddy.match(/Content-Security-Policy "([^"]+)"/)![1];
+  const mockHTTPS = process.env.LANTAI_PREVIEW_MOCK_HTTPS === "1";
+  const mockOrigin = mockHTTPS
+    ? "https://preview.example.invalid"
+    : "http://127.0.0.1:4188";
   await page.route("http://127.0.0.1:4188/", async (route) => {
     const response = await route.fetch();
     await route.fulfill({
@@ -74,8 +78,10 @@ export async function previewMocks(page: Page) {
     ["restricted", "png", "image"],
     ["audio", "wav", "audio"],
     ["video", "mp4", "video"],
+    ["model", "glb", "model"],
     ["unsupported", "", "doc"],
     ["textCompact", "", "doc"],
+    ["compareImage", "png", "image"],
   ]) {
     const id = `01J0000000000000000000000${serial++}`;
     ids[name] = id;
@@ -100,17 +106,23 @@ export async function previewMocks(page: Page) {
         ),
       );
     else {
+      const fileName = ext === "glb" ? "triangle.glb" : `sample.${ext}`;
       files = new Map([
         [
-          `sample.${ext}`,
+          fileName,
           await readFile(
-            new URL(
-              `../../tests/fixtures/media/sample.${ext}`,
-              import.meta.url,
-            ),
+            new URL(`../../tests/fixtures/media/${fileName}`, import.meta.url),
           ),
         ],
       ]);
+      if (name === "compareImage") {
+        files.set(
+          "sample.png",
+          await readFile(
+            new URL("../../tests/fixtures/media/wide.png", import.meta.url),
+          ),
+        );
+      }
       if (name === "image") {
         for (const file of ["readme.md", "config.json", "notes.txt"])
           files.set(file, text.get(file)!);
@@ -124,18 +136,33 @@ export async function previewMocks(page: Page) {
     }
     resources.set(id, { kind, name, files });
   }
-  const version = (id: string) => ({
-    asset_id: id,
-    project_id: projectID,
-    version_id: `01J0000000000000000000001${[...resources.keys()].indexOf(id) + 1}`,
-    version_number: 1,
-    committed_at: "2026-01-02T03:04:05.000Z",
-    uri: "",
-    manifest_digest: `sha256:${"a".repeat(64)}`,
-  });
-  const exact = (id: string) => {
+  ids.compareBefore = "01J00000000000000000000100";
+  const beforeFiles = new Map([
+    [
+      "sample.png",
+      await readFile(
+        new URL("../../tests/fixtures/media/sample.png", import.meta.url),
+      ),
+    ],
+  ]);
+  const version = (id: string, previous = false) => {
+    const versionID = previous
+      ? ids.compareBefore
+      : `01J0000000000000000000001${[...resources.keys()].indexOf(id) + 1}`;
+    return {
+      asset_id: id,
+      project_id: projectID,
+      version_id: versionID,
+      version_number: id === ids.compareImage && !previous ? 2 : 1,
+      committed_at: "2026-01-02T03:04:05.000Z",
+      uri: `lantai://${instanceID}/assets/${id}/versions/${versionID}`,
+      manifest_digest: `sha256:${(previous ? "b" : "a").repeat(64)}`,
+    };
+  };
+  ids.compareAfter = version(ids.compareImage).version_id;
+  const exact = (id: string, previous = false) => {
     const resource = resources.get(id)!;
-    const v = version(id);
+    const v = version(id, previous);
     v.uri = `lantai://${instanceID}/assets/${id}/versions/${v.version_id}`;
     return {
       version: v,
@@ -144,11 +171,11 @@ export async function previewMocks(page: Page) {
         project_id: projectID,
         asset_id: id,
         version_id: v.version_id,
-        version_number: 1,
+        version_number: v.version_number,
         manifest_digest: v.manifest_digest,
         content: {
           asset_type: resource.kind,
-          files: [...resource.files]
+          files: [...(previous ? beforeFiles : resource.files)]
             .sort(([a], [b]) => a.localeCompare(b))
             .map(([name, body]) => ({
               path: name,
@@ -168,10 +195,10 @@ export async function previewMocks(page: Page) {
     ),
   );
   const grants = new Map<string, { body: Buffer; file: string }>();
-  await page.route("**/*", (route) => {
+  await page.route("**/*", async (route) => {
     const url = new URL(route.request().url());
     if (
-      url.origin !== "http://127.0.0.1:4188" ||
+      url.origin !== mockOrigin ||
       !(
         url.pathname === "/" ||
         url.pathname.startsWith("/assets/") ||
@@ -179,6 +206,19 @@ export async function previewMocks(page: Page) {
       )
     )
       return route.abort("blockedbyclient");
+    if (mockHTTPS) {
+      // Synthetic HTTPS origin, not a TLS acceptance. Every browser request
+      // is intercepted; static bytes are fetched only from the disposable
+      // loopback preview server, with no credentials or external DNS.
+      const response = await route.fetch({
+        url: new URL(url.pathname + url.search, "http://127.0.0.1:4188").href,
+        headers: {},
+      });
+      return route.fulfill({
+        response,
+        headers: { ...response.headers(), "content-security-policy": policy },
+      });
+    }
     return route.fallback();
   });
   await page.route("**/api/**", async (route) => {
@@ -205,10 +245,19 @@ export async function previewMocks(page: Page) {
         status: 404,
         json: { error: { code: "NOT_FOUND" } },
       });
-    const v = version(id);
+    const previous = id === ids.compareImage && parts[6] === ids.compareBefore;
+    const v = version(id, previous);
     v.uri = `lantai://${instanceID}/assets/${id}/versions/${v.version_id}`;
     const assetPath = `/api/v1/assets/${id}`;
     const versionPath = `${assetPath}/versions/${v.version_id}`;
+    if (
+      id === ids.compareImage &&
+      url.pathname === `${assetPath}/versions` &&
+      method === "GET"
+    )
+      return route.fulfill({
+        json: { items: [version(id), version(id, true)] },
+      });
     if (url.pathname === `${versionPath}/read-grants` && method === "POST") {
       const input = route.request().postDataJSON();
       if (!["archive_review", "raw_export"].includes(input.purpose))
@@ -216,7 +265,7 @@ export async function previewMocks(page: Page) {
           status: 400,
           json: { error: { code: "SCHEMA_INVALID" } },
         });
-      const body = resource.files.get(input.path);
+      const body = (previous ? beforeFiles : resource.files).get(input.path);
       if (!body)
         return route.fulfill({
           status: 404,
@@ -227,11 +276,16 @@ export async function previewMocks(page: Page) {
           status: 403,
           json: { error: { code: "USE_RESTRICTED" } },
         });
-      const token = `SYNTHETIC${grants.size}`;
+      const token = `01J000000000000${String(grants.size + 1).padStart(11, "0")}`;
       grants.set(token, { body, file: input.path });
       return route.fulfill({
         json: {
-          url: `/xfer/v1/reads/${token}`,
+          url: `/xfer/v1/reads/${token}?sig=synthetic-fixture-signature`,
+          grant_id: token,
+          asset_id: id,
+          version_id: v.version_id,
+          purpose: input.purpose,
+          method: "GET",
           path: input.path,
           size: body.length,
           sha256: createHash("sha256").update(body).digest("hex"),
@@ -241,7 +295,7 @@ export async function previewMocks(page: Page) {
       });
     }
     if (url.pathname === versionPath && method === "GET")
-      return route.fulfill({ json: exact(id) });
+      return route.fulfill({ json: exact(id, previous) });
     if (url.pathname !== assetPath || method !== "GET")
       return route.fulfill({
         status: 404,

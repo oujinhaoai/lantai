@@ -47,6 +47,7 @@ var commands = []command{
 	{"backup-online", "通过正在运行的 core 执行互斥备份、查询、取消与续传", runBackupOnline},
 	{"backup", "共同备份、续传、取消和本机备份统计", runBackup},
 	{"backup-verify", "只读校验完整备份清单、四库和文件摘要", runBackupVerify},
+	{"backup-evaluate", "离线核验两份完整备份并估算相同 CAS 字节复用机会", runBackupEvaluate},
 	{"restore", "向空目录恢复，轮换密钥并保持维护状态", runRestore},
 	{"restore-complete", "核验凭据、索引和本机对账后完成恢复", runRestoreComplete},
 	{"fsck", "本机只读核验领域文件、提交证明和暂存残留", runFSCK},

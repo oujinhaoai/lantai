@@ -40,6 +40,19 @@ func TestLocalBackupRestoreCommandLifecycle(t *testing.T) {
 			t.Fatalf("%s: %d %s", args[0], code, stderr)
 		}
 	}
+	secondArchive := filepath.Join(t.TempDir(), "second-archive")
+	if code, _, stderr = runCLI(t, "backup", "-home", home, "-destination", secondArchive); code != exitOK {
+		t.Fatalf("second backup: %d %s", code, stderr)
+	}
+	code, out, stderr = runCLI(t, "backup-evaluate", "-baseline", operations.RecoveryPackagePath(archive), "-candidate", operations.RecoveryPackagePath(secondArchive))
+	var assessment operations.BackupReuseEvaluation
+	if code != exitOK || json.Unmarshal([]byte(out), &assessment) != nil || assessment.Schema != operations.BackupReuseEvaluationSchema ||
+		assessment.Mode != "estimate_only" || !assessment.FullBackupStillRequired || assessment.IndependentRestoreVerified {
+		t.Fatalf("offline assessment: %d %s", code, stderr)
+	}
+	if code, _, _ = runCLI(t, "backup-evaluate", "-baseline", archive, "-candidate", archive); code == exitOK {
+		t.Fatal("same backup evaluated as two points")
+	}
 	target := filepath.Join(t.TempDir(), "restored")
 	if code, _, stderr = runCLI(t, "restore", "-home", target, "-backup", archive, "-key-dir", filepath.Join(home, "secrets")); code != exitOK {
 		t.Fatalf("restore: %d %s", code, stderr)

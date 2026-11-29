@@ -12,7 +12,10 @@ export default defineConfig({
   timeout: 30000,
   reporter: [["list"]],
   use: {
-    baseURL: "http://127.0.0.1:4188",
+    baseURL:
+      process.env.LANTAI_PREVIEW_MOCK_HTTPS === "1"
+        ? "https://preview.example.invalid"
+        : "http://127.0.0.1:4188",
     ignoreHTTPSErrors: false,
     screenshot: "only-on-failure",
   },
