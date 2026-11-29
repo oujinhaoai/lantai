@@ -690,7 +690,14 @@ export function registerFilePreviewCases(test: typeof baseTest) {
     await expect(
       page.getByRole("button", { name: "选为对比基线" }),
     ).toHaveCount(2);
-    await page.getByRole("button", { name: "选为对比基线" }).nth(1).click();
+    await page
+      .getByRole("row")
+      .filter({ hasText: assets.compareBefore })
+      .getByRole("button", { name: "选为对比基线" })
+      .click();
+    await expect(
+      page.getByRole("textbox", { name: "与当前 v2 比较的基线版本" }),
+    ).toHaveValue(assets.compareBefore);
     await page.getByRole("button", { name: "比较冻结清单" }).click();
     const compare = page.getByRole("region", { name: "固定版本图像并排比较" });
     await expect(compare).toBeVisible();
