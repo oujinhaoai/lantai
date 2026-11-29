@@ -2,14 +2,17 @@ import { api, APIError } from "./api";
 import type { ManifestFile } from "./asset-tools";
 import { identifierPattern, managedTransferURL } from "./managed-transfer";
 
-export async function readAssetFile(options: {
+export type ReadAssetFileOptions = {
   assetID: string;
   versionID: string;
   file: ManifestFile;
   purpose: "archive_review" | "raw_export";
   byteLimit: number;
   signal: AbortSignal;
-}) {
+};
+
+// Recheck exact purpose/identity without reading bytes or exposing the URL.
+export async function authorizeAssetFile(options: ReadAssetFileOptions) {
   const { assetID, versionID, file, purpose, byteLimit, signal } = options;
   if (
     !Number.isSafeInteger(file.size) ||
@@ -60,7 +63,13 @@ export async function readAssetFile(options: {
   }
   if (url.pathname !== `/xfer/v1/reads/${grant.grant_id}`)
     throw new APIError("INVALID_RESPONSE", 0);
-  const response = await fetch(url.href, {
+  return { url: url.href, expires };
+}
+
+export async function readAssetFile(options: ReadAssetFileOptions) {
+  const { file, byteLimit, signal } = options;
+  const { url, expires } = await authorizeAssetFile(options);
+  const response = await fetch(url, {
     credentials: "same-origin",
     cache: "no-store",
     redirect: "error",
@@ -105,4 +114,8 @@ export async function readAssetFile(options: {
   if (signal.aborted || Date.now() >= expires)
     throw new APIError("INVALID_RESPONSE", 0);
   return { bytes, expires };
+}
+
+export function grantStillValid(expires: number) {
+  return Date.now() < expires;
 }

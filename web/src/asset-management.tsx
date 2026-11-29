@@ -29,6 +29,7 @@ import {
 import { parseManagedJSON } from "./managed-transfer";
 import { emptyProfile, profileDraft } from "./asset-profile";
 import { ProfileFields } from "./asset-profile-view";
+import { VisualVersionCompare } from "./visual-version-compare";
 import { AssetRights } from "./asset-rights-view";
 import "./asset-management.css";
 
@@ -1111,6 +1112,16 @@ export function AssetAdministration({
             <dt>当前版本说明</dt>
             <dd>{exact.manifest?.content.version_note || "—"}</dd>
           </dl>
+          <VisualVersionCompare
+            key={`${difference.before.version.version_id}/${exact.version.version_id}`}
+            assetID={asset.asset_id}
+            beforeID={difference.before.version.version_id}
+            afterID={exact.version.version_id}
+            beforeNumber={difference.before.version.version_number}
+            afterNumber={exact.version.version_number}
+            files={difference.files}
+            expire={expire}
+          />
           <details>
             <summary>冻结技术信息、rights 与 metadata 对比</summary>
             <p className="subtle">

@@ -158,6 +158,29 @@ func runBackupVerify(ctx context.Context, args []string, stdout, stderr io.Write
 	}
 	return exitOK
 }
+func runBackupEvaluate(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("backup-evaluate", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	base := fs.String("baseline", "", "较早完整恢复包或旧兼容快照")
+	candidate := fs.String("candidate", "", "较晚完整恢复包或旧兼容快照")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return exitOK
+		}
+		return exitUsage
+	}
+	if *base == "" || *candidate == "" || fs.NArg() != 0 {
+		return exitUsage
+	}
+	out, err := operations.EvaluateBackupReuse(ctx, *base, *candidate)
+	if err != nil {
+		return reportStartup(stderr, "backup-evaluate", err)
+	}
+	if outputJSON(stdout, out) != nil {
+		return exitInternal
+	}
+	return exitOK
+}
 func runRestore(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("restore", flag.ContinueOnError)
 	fs.SetOutput(stderr)

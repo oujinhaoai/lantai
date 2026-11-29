@@ -43,6 +43,7 @@
 | HTTPS 客户端 1 GiB 上传/下载双向中断续传 | `LANTAI_TEST_LARGE_MB=1024 go test -run TestRemoteResumableTransfer -v ./tests/integration/` |
 | 只读诊断数据根 | `go run ./cmd/lantai doctor -home <数据根> [-json]` |
 | 应用待执行的迁移 | `go run ./cmd/lantai migrate -home <数据根> -backup <完整备份>` |
+| 只读完整备份复用评估 | `go run ./cmd/lantai backup-evaluate -baseline <earlier-complete.lantai> -candidate <later-complete.lantai>`；[估算与边界](design/incremental-backup-evaluation.md) |
 | 共同备份与完整校验 | `go run ./cmd/lantai backup -home <数据根> -destination <空备份目录>`；`go run ./cmd/lantai backup-verify -backup <备份目录>` |
 | 空目录恢复（保持维护状态） | `go run ./cmd/lantai restore -home <空目录> -backup <完整备份> -key-dir <单独恢复的原密钥目录>` |
 | 领域核验 / 恢复分派 / 索引重建 | `go run ./cmd/lantai fsck -home <数据根>`；`recover`；`reindex` |

@@ -95,7 +95,7 @@ func TestWebBrowserFixture(t *testing.T) {
 	e.project = mediaProject
 	e.setRole(e.admin.Context.PrincipalID, identity.RoleOwner, true)
 	mediaAssets := map[string]string{}
-	seed := func(name string, kind manifest.AssetType, files map[string][]byte) {
+	seed := func(name string, kind manifest.AssetType, files map[string][]byte, base ...catalog.VersionResult) catalog.VersionResult {
 		specs := []storage.FileSpec{}
 		inputs := []manifest.InputFile{}
 		for path, body := range files {
@@ -115,11 +115,18 @@ func TestWebBrowserFixture(t *testing.T) {
 			}
 		}
 		rights := manifest.Rights{Usage: "production", License: "CC0-1.0", RedistributeRaw: name != "restricted", Sensitivity: "normal"}
-		v, err := e.catalog.CommitVersion(t.Context(), catalog.VersionRequest{Who: e.admin.Context, IdempotencyKey: e.key(), UploadID: u.UploadID, Slug: name, Content: catalog.ContentInput{AssetType: kind, Rights: &rights, Files: inputs}})
+		req := catalog.VersionRequest{Who: e.admin.Context, IdempotencyKey: e.key(), UploadID: u.UploadID, Slug: name, Content: catalog.ContentInput{AssetType: kind, Rights: &rights, Files: inputs}}
+		if len(base) > 0 {
+			req.Slug = ""
+			req.AssetID = base[0].AssetID
+			req.BaseVersionID = base[0].VersionID
+		}
+		v, err := e.catalog.CommitVersion(t.Context(), req)
 		if err != nil {
 			t.Fatal(err)
 		}
 		mediaAssets[name] = string(v.AssetID)
+		return v
 	}
 	for _, item := range []struct {
 		name, file string
@@ -131,6 +138,24 @@ func TestWebBrowserFixture(t *testing.T) {
 		}
 		seed(item.name, item.kind, map[string][]byte{item.file: body})
 	}
+	glb, err := os.ReadFile("../fixtures/media/triangle.glb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed("model", manifest.TypeModel, map[string][]byte{"triangle.glb": glb})
+	firstImage, err := os.ReadFile("../fixtures/media/sample.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondImage, err := os.ReadFile("../fixtures/media/wide.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := seed("compare-image", manifest.TypeImage, map[string][]byte{"sample.png": firstImage})
+	second := seed("compare-image", manifest.TypeImage, map[string][]byte{"sample.png": secondImage}, first)
+	mediaAssets["compareImage"] = string(second.AssetID)
+	mediaAssets["compareBefore"] = string(first.VersionID)
+	mediaAssets["compareAfter"] = string(second.VersionID)
 	seed("unsupported", manifest.TypeDoc, map[string][]byte{"archive.zip": []byte("PK synthetic archive"), "binary.bin": {0, 1, 2, 3}})
 	seed("text", manifest.TypeDoc, map[string][]byte{
 		"readme.md":     []byte("# 安全阅读\n\n**中文 Markdown**\n\n![外部图片](https://example.invalid/tracker.png)\n\n<script>window.previewExecuted=true</script>\n\n[危险链接](javascript:alert(1))\n"),
@@ -376,7 +401,7 @@ func TestWebBrowserFixture(t *testing.T) {
 	files := http.FileServer(http.Dir(dist))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
 		if r.URL.Path != "/" && !strings.HasPrefix(r.URL.Path, "/assets/") && r.URL.Path != "/help" && !strings.HasPrefix(r.URL.Path, "/help/") {
 			http.NotFound(w, r)
 			return

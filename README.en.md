@@ -100,7 +100,11 @@ The opt-in local `runner text` provides a [bounded text production runner](docs/
 
 CLI/MCP provide private fixed-workset record discovery, save/reopen, original-state return and explicit adoption. Existing references stay pinned; actual core receipts and current purposes are checked before preparing a new record. See the [workset contract](docs/contracts/workset.md#私人工作集记录与明确返库) (Chinese).
 
-CLI/MCP [bounded derivations](docs/contracts/asset-derivations.md) provide fixed-version comparison, PNG/JPEG/WebP thumbnails and PNG proxies, limited OBJ structure/wireframes and Unicode workset TAR. Current source authority and actual bytes are rechecked; artifacts and full receipts stay private, with no purpose fallback.
+Asset details offer explicit local MP4/WebM time-sampled frames, PCM16 WAV peak waveforms and restricted embedded GLB mesh wireframes. Fixed-version comparisons can show a selected common image side-by-side. Current purpose and full SHA are checked, processing is bounded, and the preview does not submit or approve assets. General transcoding and real DCC/GPU rendering remain separate. See [media derivations](docs/contracts/asset-derivations.md) (Chinese).
+
+The existing complete-backup format and independent restore remain unchanged. Local administrator `backup-evaluate` verifies two selected same-instance/epoch complete packages or compatible snapshots and estimates identical immutable CAS bytes, without creating an incremental chain or shared storage. See [incremental backup evaluation](docs/design/incremental-backup-evaluation.md) (Chinese).
+
+CLI/MCP [bounded derivations](docs/contracts/asset-derivations.md) provide fixed-version comparison, PNG/JPEG/WebP thumbnails and PNG proxies, limited OBJ/embedded GLB structure and wireframes, PCM16 WAV peaks, fixed two-version image pairs, and Unicode workset TAR. Current source authority and actual bytes are rechecked; artifacts and full receipts stay private, with no purpose fallback.
 
 [Recovery CLI clients](docs/contracts/recovery-clients.md) reuse the existing installation claim, human factors and HumanOnly instance read. Selected-version evidence combines actual core receipts with downloaded-file checks; reopening a captured record never restores current verification.
 

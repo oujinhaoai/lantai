@@ -788,7 +788,7 @@ export function FilePreview({
             autoPreview={autoPreview}
           />
           <FileEnhancements
-            key={`tools/${file.path}`}
+            key={`tools/${versionID}/${file.path}`}
             file={file}
             assetID={assetID}
             versionID={versionID}

@@ -167,7 +167,7 @@ func TestCaddySingleHTTPSGateway(t *testing.T) {
 			t.Fatal(err)
 		}
 		res.Body.Close()
-		if res.StatusCode != http.StatusOK || res.Header.Get("Cache-Control") != "no-store" || !strings.Contains(res.Header.Get("Content-Security-Policy"), "frame-ancestors 'none'") {
+		if res.StatusCode != http.StatusOK || res.Header.Get("Cache-Control") != "no-store" || !strings.Contains(res.Header.Get("Content-Security-Policy"), "frame-ancestors 'none'") || !strings.Contains(res.Header.Get("Content-Security-Policy"), "media-src 'self' blob:;") {
 			t.Errorf("static route %s: status=%d headers=%v", path, res.StatusCode, res.Header)
 		}
 	}

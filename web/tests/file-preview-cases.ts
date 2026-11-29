@@ -167,7 +167,10 @@ export function registerFilePreviewCases(test: typeof baseTest) {
   test.beforeEach(async ({ baseURL }, info) => {
     if (
       process.env.LANTAI_PREVIEW_MOCKS === "1" &&
-      (baseURL !== "http://127.0.0.1:4188" ||
+      (baseURL !==
+        (process.env.LANTAI_PREVIEW_MOCK_HTTPS === "1"
+          ? "https://preview.example.invalid"
+          : "http://127.0.0.1:4188") ||
         !info.project.name.endsWith("-preview"))
     )
       throw new Error(
@@ -613,6 +616,117 @@ export function registerFilePreviewCases(test: typeof baseTest) {
     await expect(page.locator(".code-preview")).toHaveCount(0);
   });
 
+  test("bounded media review explicitly reads verified waveform, raw GLB mesh and three video frames", async ({
+    page,
+    request,
+  }) => {
+    const assets = await login(page, request);
+    const purposes: string[] = [];
+    page.on("request", (r) => {
+      if (r.url().includes("/read-grants"))
+        purposes.push(r.postDataJSON().purpose);
+    });
+    await open(page, assets.audio);
+    await expect(
+      page.getByRole("button", { name: "生成音频波形" }),
+    ).toBeEnabled();
+    expect(purposes).toHaveLength(0);
+    await page.getByRole("button", { name: "生成音频波形" }).click();
+    await expect(
+      page.getByRole("img", { name: "PCM16 音频峰值波形" }),
+    ).toBeVisible();
+    await expect(page.getByText(/8000 Hz · 1 声道/)).toBeVisible();
+    await page.getByRole("button", { name: "关闭本地预览" }).click();
+    await expect(
+      page.getByRole("img", { name: "PCM16 音频峰值波形" }),
+    ).toHaveCount(0);
+    await open(page, assets.model);
+    await page.getByRole("button", { name: "读取并显示 GLB 线框" }).click();
+    await expect(
+      page.getByRole("img", { name: /GLB 线框，3 顶点、1 个面/ }),
+    ).toBeVisible();
+    await expect(page.getByText(/仅原始网格坐标/)).toBeVisible();
+    await open(page, assets.video);
+    await page.getByRole("button", { name: "生成三帧预览" }).click();
+    await expect(page.getByRole("img", { name: /采样帧/ })).toHaveCount(3, {
+      timeout: 24000,
+    });
+    await expect(page.getByRole("img", { name: /采样帧 2/ })).toBeVisible();
+    expect(purposes).toEqual(Array(6).fill("archive_review"));
+    await page.getByRole("button", { name: "关闭本地预览" }).click();
+    await expect(page.getByRole("img", { name: /采样帧/ })).toHaveCount(0);
+    // Current-purpose recheck is not a cached preview permission.
+    await open(page, assets.audio);
+    let calls = 0;
+    await page.route("**/read-grants", async (route) => {
+      if (++calls === 2)
+        return route.fulfill({
+          status: 403,
+          json: { error: { code: "PURPOSE_DENIED" } },
+        });
+      await route.fallback();
+    });
+    await page.getByRole("button", { name: "生成音频波形" }).click();
+    await expect(
+      page.getByRole("region", { name: "WAV 音频波形" }).getByRole("alert"),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("img", { name: "PCM16 音频峰值波形" }),
+    ).toHaveCount(0);
+  });
+
+  test("fixed image versions compare authorized common path without modifying either version", async ({
+    page,
+    request,
+  }) => {
+    test.skip(
+      process.env.LANTAI_PREVIEW_MOCKS === "1" &&
+        process.env.LANTAI_PREVIEW_MOCK_HTTPS !== "1",
+      "requires HTTPS origin for verified bytes",
+    );
+    const assets = await login(page, request);
+    await open(page, assets.compareImage);
+    await page.getByRole("button", { name: "读取可见历史版本" }).click();
+    await expect(
+      page.getByRole("button", { name: "选为对比基线" }),
+    ).toHaveCount(2);
+    await page
+      .getByRole("row")
+      .filter({ hasText: assets.compareBefore })
+      .getByRole("button", { name: "选为对比基线" })
+      .click();
+    await expect(
+      page.getByRole("textbox", { name: "与当前 v2 比较的基线版本" }),
+    ).toHaveValue(assets.compareBefore);
+    await page.getByRole("button", { name: "比较冻结清单" }).click();
+    const compare = page.getByRole("region", { name: "固定版本图像并排比较" });
+    await expect(compare).toBeVisible();
+    const seen: { version: string; purpose: string }[] = [];
+    page.on("request", (r) => {
+      if (r.url().includes("/read-grants"))
+        seen.push({
+          version: new URL(r.url()).pathname.split("/")[6],
+          purpose: r.postDataJSON().purpose,
+        });
+    });
+    await compare.getByLabel("两版共同图片").selectOption("sample.png");
+    await compare.getByRole("button", { name: "并排查看两版" }).click();
+    await expect(
+      compare.getByRole("img", { name: "基线 v1 图像" }),
+    ).toBeVisible();
+    await expect(
+      compare.getByRole("img", { name: "当前 v2 图像" }),
+    ).toBeVisible();
+    expect(seen).toEqual([
+      { version: assets.compareBefore, purpose: "archive_review" },
+      { version: assets.compareAfter, purpose: "archive_review" },
+      { version: assets.compareBefore, purpose: "archive_review" },
+      { version: assets.compareAfter, purpose: "archive_review" },
+    ]);
+    await compare.getByRole("button", { name: "关闭比较" }).click();
+    await expect(compare.getByRole("img")).toHaveCount(0);
+  });
+
   test("unsupported and oversized files never auto-read, preview errors remain retryable and download uses its separate purpose", async ({
     page,
     request,
@@ -647,22 +761,29 @@ export function registerFilePreviewCases(test: typeof baseTest) {
     await page.getByRole("button", { name: "预览文件", exact: true }).click();
     await expect(page.locator(".code-preview")).toBeVisible();
     await open(page, assets.image);
+    const prefix = `/api/v1/assets/${assets.image}/versions/`;
     const versionURL = (url: URL) =>
-      url.pathname.startsWith(`/api/v1/assets/${assets.image}/versions/`);
+      url.pathname.startsWith(prefix) &&
+      /^[0-7][0-9A-HJKMNP-TV-Z]{25}$/.test(url.pathname.slice(prefix.length)) &&
+      url.searchParams.get("view") === "full";
     await page.route(versionURL, async (route) => {
       const response =
         process.env.LANTAI_PREVIEW_MOCKS === "1"
           ? undefined
           : await route.fetch();
+      if (response) expect(response.ok()).toBeTruthy();
       const data = response
         ? await response.json()
         : previewMockVersion(page, assets.image);
+      expect(data.manifest?.content?.files).toBeDefined();
       data.manifest.content.files.find(
         (file: { path: string }) => file.path === "sample.png",
       )!.size = 17 * 1024 * 1024;
       await route.fulfill({ ...(response ? { response } : {}), json: data });
     });
-    await page.goto("/#/assets");
+    // Full reload ensures the patched manifest, not a previous hash-view's
+    // small image, is the source of the oversized assertion.
+    await page.reload();
     await open(page, assets.image);
     await choose(page, "sample.png");
     const before = reads;

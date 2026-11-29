@@ -12,6 +12,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/oujinhaoai/lantai/internal/apiv1"
+	"github.com/oujinhaoai/lantai/internal/assettools"
 	"github.com/oujinhaoai/lantai/internal/cli"
 	"github.com/oujinhaoai/lantai/internal/client"
 	"github.com/oujinhaoai/lantai/internal/identity"
@@ -32,6 +33,16 @@ func TestAgentBoundedAssetDerivationsActualBytes(t *testing.T) {
 	}
 	image := e.ingest(agent.Context, "derivations/image", webp, *rights)
 	object := e.ingest(agent.Context, "derivations/obj", []byte("mtllib ../../outside.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n"), *rights)
+	wavBytes, err := os.ReadFile("../fixtures/media/sample.wav")
+	if err != nil {
+		t.Fatal(err)
+	}
+	glbBytes, err := os.ReadFile("../fixtures/media/triangle.glb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wav := e.ingest(agent.Context, "derivations/wav", wavBytes, *rights)
+	glb := e.ingest(agent.Context, "derivations/glb", glbBytes, *rights)
 	app := reopenApplication(t, e)
 	servers := assetRemoteServers(t, app)
 	origin := "http://" + servers.Addresses.API
@@ -41,7 +52,7 @@ func TestAgentBoundedAssetDerivationsActualBytes(t *testing.T) {
 	}
 	defer c.Close()
 	root := t.TempDir()
-	for _, name := range []string{"specs", "reports", "artifacts", "source", "image-cache", "obj-cache", "compare-cache", "tar-cache"} {
+	for _, name := range []string{"specs", "reports", "artifacts", "source", "image-cache", "obj-cache", "compare-cache", "tar-cache", "wav-cache", "glb-cache", "pair-cache", "image-source"} {
 		if err := os.Mkdir(filepath.Join(root, name), 0700); err != nil {
 			t.Fatal(err)
 		}
@@ -70,6 +81,22 @@ func TestAgentBoundedAssetDerivationsActualBytes(t *testing.T) {
 	}
 	var after apiv1.CommitResult
 	if err := response.Decode(&after); err != nil {
+		t.Fatal(err)
+	}
+	newImage, err := os.ReadFile("../fixtures/media/sample.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(root, "image-source/content.txt"), newImage, 0600); err != nil {
+		t.Fatal(err)
+	}
+	imageVersion, err := c.Push(t.Context(), client.PushInput{ProjectID: string(e.project.ProjectID), AssetID: string(image.AssetID), BaseVersionID: string(image.VersionID),
+		Content: client.ContentInput{AssetType: "doc", Files: []client.InputFile{{Path: "content.txt", Role: "source"}}, Rights: rightsRaw}}, filepath.Join(root, "image-source"), filepath.Join(root, "image-version.state.json"), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var newImageVersion apiv1.CommitResult
+	if err = imageVersion.Decode(&newImageVersion); err != nil {
 		t.Fatal(err)
 	}
 	s, err := mcpserver.New(t.Context(), mcpserver.Config{Client: c, Workspace: root})
@@ -137,6 +164,38 @@ func TestAgentBoundedAssetDerivationsActualBytes(t *testing.T) {
 	if objectPage["total_items"] != float64(3) || objectPage["complete"] != false || objectPage["current_remote_verified"] != false {
 		t.Fatal("OBJ structure cannot be read in bounded pages", objectPage)
 	}
+	wavSpec := client.DerivationInput{Schema: client.DerivationInputSchema, Action: "wav_waveform", Purpose: "archive_review", Source: &client.DerivationSource{FixedVersionRef: client.FixedVersionRef{AssetID: string(wav.AssetID), VersionID: string(wav.VersionID)}, Path: "content.txt"}}
+	derive("wave.json", "wav-cache", wavSpec, false)
+	var waveform assettools.Waveform
+	rawWave, err := os.ReadFile(filepath.Join(root, "artifacts/wave.json"))
+	if err != nil || json.Unmarshal(rawWave, &waveform) != nil || len(waveform.Bins) != 256 {
+		t.Fatal("real PCM waveform missing", err)
+	}
+	glbSpec := client.DerivationInput{Schema: client.DerivationInputSchema, Action: "glb_wireframe", Purpose: "archive_review", Source: &client.DerivationSource{FixedVersionRef: client.FixedVersionRef{AssetID: string(glb.AssetID), VersionID: string(glb.VersionID)}, Path: "content.txt"}, Edge: 320}
+	derive("glb.svg", "glb-cache", glbSpec, false)
+	glbSVG, err := os.ReadFile(filepath.Join(root, "artifacts/glb.svg"))
+	if err != nil || !bytes.Contains(glbSVG, []byte("<path")) {
+		t.Fatal("actual GLB SVG missing", err)
+	}
+	pair := client.DerivationInput{Schema: client.DerivationInputSchema, Action: "image_compare", Purpose: "archive_review", Before: &client.FixedVersionRef{AssetID: string(image.AssetID), VersionID: string(image.VersionID)}, After: &client.FixedVersionRef{AssetID: newImageVersion.AssetId, VersionID: newImageVersion.VersionId}, ComparePath: "content.txt", Edge: 320}
+	mcpPair := derive("pair.png", "pair-cache", pair, false)
+	if mcpPair["current_remote_verified"] != true || mcpPair["input_versions"] != float64(2) {
+		t.Fatal("pair must bind two fixed inputs", mcpPair)
+	}
+	out.Reset()
+	stderr.Reset()
+	args = []string{"asset", "derive", "--input", filepath.Join(root, "specs/pair.png.json"), "--directory", filepath.Join(root, "pair-cache"), "--artifact", filepath.Join(root, "artifacts/cli-pair.png"), "--output", filepath.Join(root, "reports/cli-pair.json"), "--server", origin, "--allow-http", "--session-file", filepath.Join(root, "specs/session.json")}
+	if exit := cli.Run(t.Context(), args, &out, &stderr); exit != 0 {
+		t.Fatal(exit, stderr.String())
+	}
+	var cliPair, mcpPairReceipt client.DerivationReceipt
+	if err = json.Unmarshal(out.Bytes(), &cliPair); err != nil {
+		t.Fatal(err)
+	}
+	read("reports/pair.png.json", &mcpPairReceipt)
+	if cliPair.Artifact != mcpPairReceipt.Artifact || len(cliPair.Inputs) != 2 {
+		t.Fatal("CLI/MCP pair bytes differ")
+	}
 	comparison := client.DerivationInput{Schema: client.DerivationInputSchema, Action: "compare", Purpose: "archive_review", Before: &client.FixedVersionRef{AssetID: string(before.AssetID), VersionID: string(before.VersionID)}, After: &client.FixedVersionRef{AssetID: after.AssetId, VersionID: after.VersionId}}
 	derive("comparison.json", "compare-cache", comparison, false)
 	var diff client.VersionComparison
@@ -203,6 +262,9 @@ func TestAgentBoundedAssetDerivationsActualBytes(t *testing.T) {
 	}
 	e.setRole(principal.ID, identity.RoleOwner, false)
 	derive("revoked.png", "image-cache", imageSpec, true)
+	derive("revoked-pair.png", "pair-cache", pair, true)
+	derive("revoked-wave.json", "wav-cache", wavSpec, true)
+	derive("revoked-glb.svg", "glb-cache", glbSpec, true)
 	if _, err := os.Stat(filepath.Join(root, "artifacts/revoked.png")); !os.IsNotExist(err) {
 		t.Fatal("revoked source reused cached bytes", err)
 	}
