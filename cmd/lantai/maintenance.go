@@ -158,6 +158,29 @@ func runBackupVerify(ctx context.Context, args []string, stdout, stderr io.Write
 	}
 	return exitOK
 }
+func runBackupPackageStatus(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("backup-package-status", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	snapshot := fs.String("snapshot", "", "明确选中的已完成 v1 快照目录")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return exitOK
+		}
+		return exitUsage
+	}
+	if *snapshot == "" || fs.NArg() != 0 {
+		return exitUsage
+	}
+	status, err := operations.InspectBackupPackage(ctx, *snapshot)
+	if err != nil {
+		return reportStartup(stderr, "backup-package-status", err)
+	}
+	if outputJSON(stdout, status) != nil {
+		return exitInternal
+	}
+	return exitOK
+}
+
 func runBackupEvaluate(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("backup-evaluate", flag.ContinueOnError)
 	fs.SetOutput(stderr)

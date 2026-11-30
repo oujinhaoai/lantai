@@ -69,3 +69,13 @@ API 图识别 `LoadImage.image`、`CheckpointLoaderSimple.ckpt_name`、
 工作集 `entries` 和 `dependencies` 元素结构；只列回执精确匹配、去重后的候选项。
 同一文件被多个节点引用时，`findings` 仍逐节点保留。草稿不包含 `missing` 或 `manual`
 项，不是完整工作集；若图本身不在回执中，采纳依赖关系前也需先固定图的来源。
+
+## 固定工作集实际本机字节审计
+
+```sh
+lantai asset workset audit --input completed-receipt.json --directory WORKING_COPY --output audit.json
+```
+
+只核验明确选中的 completed 固定工作集回执内全部文件（相对路径/版本/大小/SHA-256）及已声明依赖关系；复验原输入摘要、同实例、准确文件总数与路径冲突。不扫描未选文件内容，不加载 Blender `.blend`、Comfy 图、模型或外部路径，不联机、不修复、不改变原工作集。`verified` 是实际本机 SHA/字节一致；`missing`、`changed`、`unsafe_or_unavailable` 明确区分，依赖按 source/required 状态报告。文件数量和累计预期字节沿既有 Workset 上限，读取实际按声明大小约束。缺失/未核验结果保存 `complete=false` 且 CLI/MCP 非零/错误，输出不可覆盖原输入/副本。不存在的工作目录不创建。
+
+可把已审阅的 OBJ/MTL 或 ComfyUI 精确候选固定进原工作集后执行此审计，因此原 Comfy 预检 `present`（历史回执声明）与实际本机缺失不会混淆。`current_remote_authorized=false`、`native_continuation_verified=false`、`source_retirement_authorized=false`；历史回执不是新的授权或可信签名。仍需原 API 当前用途/rights 以及真实原生应用另验，绝不因本机相同摘要自动认为新项目可读取。

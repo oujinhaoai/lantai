@@ -33,6 +33,11 @@ func homeFlag(fs *flag.FlagSet) *string {
 }
 
 func reportStartup(stderr io.Writer, cmd string, err error) int {
+	var packageBuild *operations.RecoveryPackageBuildError
+	if errors.As(err, &packageBuild) {
+		fmt.Fprintf(stderr, "lantai %s: %s\n", cmd, packageBuild.Error())
+		return exitInvalid
+	}
 	var se *operations.StartupError
 	if errors.As(err, &se) {
 		fmt.Fprintf(stderr, "lantai %s: the instance cannot be used as requested:\n", cmd)

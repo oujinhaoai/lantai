@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 
 	"github.com/oujinhaoai/lantai/internal/contract/canonjson"
 	"github.com/oujinhaoai/lantai/internal/contract/clock"
@@ -79,7 +80,9 @@ type recoveryPackageIO struct {
 	syncDir func(string) error
 }
 
-func writeRecoveryPackage(ctx context.Context, snapshot, target string, keyID ids.ID, writeKey func(io.Writer) error, disk recoveryPackageIO, checks ...func(context.Context) error) (RecoveryPackageInfo, error) {
+func writeRecoveryPackage(ctx context.Context, snapshot, target string, keyID ids.ID, writeKey func(io.Writer) error, disk recoveryPackageIO, checks ...func(context.Context) error) (result RecoveryPackageInfo, resultErr error) {
+	stage := "snapshot_verify"
+	defer func() { resultErr = recoveryBuildError(stage, resultErr) }()
 	var zero RecoveryPackageInfo
 	check := func() error {
 		if err := ctx.Err(); err != nil {
@@ -101,6 +104,7 @@ func writeRecoveryPackage(ctx context.Context, snapshot, target string, keyID id
 	if err != nil {
 		return zero, err
 	}
+	stage = "prepare"
 	if !keyID.Valid() || m.KeyID != keyID || writeKey == nil {
 		return zero, errors.New("recovery package: matching recovery material required")
 	}
@@ -114,12 +118,14 @@ func writeRecoveryPackage(ctx context.Context, snapshot, target string, keyID id
 	defer root.Close()
 	var key bytes.Buffer
 	defer func() { clear(key.Bytes()) }()
+	stage = "key_material"
 	if err = writeKey(&key); err != nil {
 		return zero, err
 	}
 	if key.Len() == 0 || key.Len() > 4096 {
 		return zero, errors.New("recovery package: invalid recovery material length")
 	}
+	stage = "inventory"
 	rawManifest, err := root.ReadFile("manifest.json")
 	if err != nil {
 		return zero, err
@@ -150,6 +156,7 @@ func writeRecoveryPackage(ctx context.Context, snapshot, target string, keyID id
 	if err != nil || len(header) > recoveryHeaderLimit {
 		return zero, errors.New("recovery package: manifest too large")
 	}
+	stage = "reconcile"
 	if _, err = os.Lstat(target); err == nil {
 		f, old, e := OpenExportRecoveryPackage(ctx, target)
 		if e != nil {
@@ -160,12 +167,14 @@ func writeRecoveryPackage(ctx context.Context, snapshot, target string, keyID id
 		if e != nil {
 			return zero, e
 		}
-		if old.Manifest.BackupID == m.BackupID && old.Manifest.KeyID == m.KeyID && old.Manifest.ManifestDigest == p.ManifestDigest && sameRecoveryFiles(old.Manifest.Files, p.Files) {
+		if sameRecoveryPoint(old.Manifest, p) {
 			// A previous publication may have reached rename but not the
 			// directory durability boundary. Retry that boundary before success.
+			stage = "directory_sync"
 			if err = disk.syncDir(filepath.Dir(target)); err != nil {
 				return zero, err
 			}
+			stage = "final_verify"
 			final, current, e := OpenExportRecoveryPackage(ctx, target)
 			if e != nil {
 				return zero, e
@@ -181,6 +190,7 @@ func writeRecoveryPackage(ctx context.Context, snapshot, target string, keyID id
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return zero, err
 	}
+	stage = "prepare"
 	parent, err := filepath.EvalSymlinks(filepath.Dir(target))
 	if err != nil || parent != filepath.Dir(target) {
 		return zero, errors.New("recovery package: output parent must not contain links")
@@ -188,12 +198,56 @@ func writeRecoveryPackage(ctx context.Context, snapshot, target string, keyID id
 	if err = fsutil.CheckPrivate(parent); err != nil {
 		return zero, err
 	}
-	f, err := fsutil.CreatePrivateTemp(filepath.Dir(target), ".recovery-package-")
+	// The exact size is known before allocating a second full copy. Existing
+	// complete staging can be reused only for the canonical per-job output.
+	stage = "capacity"
+	expectedSize := int64(len(recoveryMagic) + 8 + len(header) + 32)
+	for _, item := range p.Files {
+		if item.Size < 0 || item.Size > recoverySizeLimit-expectedSize {
+			return zero, errors.New("recovery package: exceeds size limit")
+		}
+		expectedSize += item.Size
+	}
+	if len(p.Files) > 100000 {
+		return zero, errors.New("recovery package: exceeds entry limit")
+	}
+	resumeStaging := target == RecoveryPackagePath(snapshot)
+	if resumeStaging {
+		stage = "reconcile"
+		name, candidate, stat, e := findRecoveryTemp(ctx, parent, p, expectedSize)
+		if e != nil {
+			return zero, e
+		}
+		if name != "" {
+			stage = "publish"
+			if err = check(); err != nil {
+				return zero, err
+			}
+			return publishVerifiedRecovery(ctx, name, target, candidate, stat, disk, &stage)
+		}
+	}
+	stage = "capacity"
+	free, err := fsutil.FreeBytes(parent)
+	if err != nil {
+		return zero, err
+	}
+	if uint64(expectedSize) > free {
+		return zero, syscall.ENOSPC
+	}
+	stage = "temporary_create"
+	f, err := fsutil.CreatePrivateTemp(filepath.Dir(target), recoveryTempPrefix)
 	if err != nil {
 		return zero, err
 	}
 	temp := f.Name()
-	defer func() { _ = f.Close(); _ = os.Remove(temp) }()
+	keepTemp := false
+	defer func() {
+		_ = f.Close()
+		if !keepTemp {
+			_ = os.Remove(temp)
+		}
+	}()
+	stage = "write"
 	h := sha256.New()
 	w := io.MultiWriter(f, h)
 	if _, err = io.WriteString(w, recoveryMagic); err != nil {
@@ -221,7 +275,7 @@ func writeRecoveryPackage(ctx context.Context, snapshot, target string, keyID id
 				return zero, e
 			}
 			fh := sha256.New()
-			n, e := io.Copy(io.MultiWriter(w, fh), contextReader{ctx, in})
+			n, e := io.Copy(io.MultiWriter(w, fh), io.LimitReader(contextReader{ctx, in}, item.Size+1))
 			closeErr := in.Close()
 			if e != nil {
 				return zero, e
@@ -240,12 +294,14 @@ func writeRecoveryPackage(ctx context.Context, snapshot, target string, keyID id
 	if _, err = f.Write(h.Sum(nil)); err != nil {
 		return zero, err
 	}
+	stage = "file_sync"
 	if err = f.Sync(); err != nil {
 		return zero, err
 	}
 	if err = f.Close(); err != nil {
 		return zero, err
 	}
+	stage = "temporary_verify"
 	verified, info, err := OpenExportRecoveryPackage(ctx, temp)
 	if err != nil {
 		return zero, err
@@ -258,14 +314,28 @@ func writeRecoveryPackage(ctx context.Context, snapshot, target string, keyID id
 	if err = check(); err != nil {
 		return zero, err
 	}
-	// Atomically publish without replacing any existing artifact. Linux and
-	// macOS use no-replace rename, so publication never creates a second link.
+	// Preserve a fully verified stage on a publication failure only in the
+	// canonical job directory. It is not a success or a downloadable artifact.
+	keepTemp = resumeStaging
+	return publishVerifiedRecovery(ctx, temp, target, info, tempInfo, disk, &stage)
+}
+
+func publishVerifiedRecovery(ctx context.Context, temp, target string, info RecoveryPackageInfo, tempInfo os.FileInfo, disk recoveryPackageIO, stage *string) (RecoveryPackageInfo, error) {
+	var zero RecoveryPackageInfo
+	*stage = "publish"
+	current, err := os.Lstat(temp)
+	if err != nil || !os.SameFile(tempInfo, current) {
+		return zero, packageAccessError("changed")
+	}
+	// No overwrite or temporary second link on platforms with native support.
 	if err = disk.publish(temp, target); err != nil {
 		return zero, err
 	}
+	*stage = "directory_sync"
 	if err = disk.syncDir(filepath.Dir(target)); err != nil {
 		return zero, err
 	}
+	*stage = "final_verify"
 	final, published, err := OpenExportRecoveryPackage(ctx, target)
 	if err != nil {
 		return zero, err

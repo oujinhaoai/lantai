@@ -102,3 +102,7 @@ Windows 另有私有目录 owner/ACL 测试；交叉编译只证明构建成功�
 恢复后先私有保全原 plan/state/回执和未入藏成果，完成核心的恢复接受流程，以新合法身份核对固定 instance/asset/version、原件和操作状态。捕获点内的 pending/unknown 通过原 operation 查询及原 commit 键续办，禁止替换键；测试中的同一主体经正常管理员授权取得新凭据后可补著录和取得原回执。捕获点外的 pending/unknown 查询不到原 operation 时安全停止，不创建替代上传；已保存的 pending 固定版本身份继续保留。
 
 读不到可能是无权或不在恢复点，不能仅凭 404 认定丢失。禁止手改 origin、摘要或原键，也不能为结果不明的项自动换 state 重传。确认未被捕获的成果须单列，经显式授权决定新操作与旧引用映射；此版本不自动侦测服务器恢复代次，也不额外申请读取权限来改变 `apply` 的既有行为。
+
+## 入藏前已审计划的重复字节审计
+
+`lantai asset import audit --input PLAN.json --directory SOURCE --output REPORT` 重跑原 `ValidateImportPlan`，拒绝计划/当前选择、摘要、未选发现及分类的变化，再按声明项目分别统计选中文件数、唯一摘要、重复字节。输出 `lantai.client-import-plan-audit/v1` 为 estimate_only，不查询服务器或其它项目，不修改计划、素材、权利、版本或 bind；绝不自动合并资产、跳过应有上传/审定、删除或退休源。实际内容复用仍由已有受权 CAS/提交协议核验。MCP `import_audit` 与 `workset_audit` 使用显式私有工作区输入/目录和独立不可覆盖输出；返回有界摘要，完整报告留在私有目录。

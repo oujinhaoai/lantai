@@ -35,6 +35,11 @@ func TestLocalBackupRestoreCommandLifecycle(t *testing.T) {
 	if code, _, stderr = runCLI(t, "backup", "-home", home, "-destination", archive); code != exitOK {
 		t.Fatalf("backup: %d %s", code, stderr)
 	}
+	code, out, stderr = runCLI(t, "backup-package-status", "-snapshot", archive)
+	var diagnostic operations.BackupPackageStatus
+	if code != exitOK || json.Unmarshal([]byte(out), &diagnostic) != nil || !diagnostic.SnapshotVerified || diagnostic.FinalState != "verified" || diagnostic.TemporaryCount != 0 || strings.Contains(out, archive) {
+		t.Fatalf("package diagnostic: %d %s", code, stderr)
+	}
 	for _, args := range [][]string{{"backup-verify", "-backup", archive}, {"backup", "-home", home, "-status"}, {"fsck", "-home", home}, {"recover", "-home", home}, {"reindex", "-home", home}} {
 		if code, _, stderr = runCLI(t, args...); code != exitOK {
 			t.Fatalf("%s: %d %s", args[0], code, stderr)

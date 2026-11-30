@@ -8,10 +8,12 @@ stdio MCP 在显式 `--workspace DIR` 内提供原 `lantai asset` 的八个批�
 | MCP | 原 CLI | 额外参数 |
 | --- | --- | --- |
 | `import_plan` | `asset import plan` | 无 |
+| `import_audit` | `asset import audit` | 原计划与明确本机源根（仅估算） |
 | `import_apply` | `asset import apply` | `state_directory` |
 | `import_verify` | `asset import verify` | `state_directory`、`report_file`、`destination`、显式 `purpose` |
 | `workset_plan` | `asset workset plan` | 无 |
 | `workset_pull` | `asset workset pull` | 显式 `purpose` |
+| `workset_audit` | `asset workset audit` | 原 completed 回执和明确本机工作副本（非授权） |
 | `references_plan` | `asset references plan` | 无 |
 | `references_copy` | `asset references copy` | `destination` |
 | `references_rollback` | `asset references rollback` | `destination`、`post_cutover_refs_file` |

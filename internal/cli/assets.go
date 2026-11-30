@@ -23,6 +23,8 @@ const assetHelp = `素材管理（现有公共 API 与显式本地副本，不�
   asset metadata apply --input PLAN --state STATE_FILE --output REPORT
   asset dependencies --input SELECTION.json --directory SOURCE --output REPORT
   asset comfy-preflight --input REQUEST.json --directory SOURCE [--output REPORT]
+  asset workset audit --input RECEIPT.json --directory WORKING_COPY [--output REPORT]
+  asset import audit --input PLAN.json --directory SOURCE [--output REPORT]
   asset derive --input JSON --directory VERIFIED_FILES --artifact FILE --output RECEIPT
   asset recovery-evidence prepare|save|open --input JSON --directory DIR --output FILE [--state FILE]
   asset profile --input REQUEST [--output FILE]
@@ -37,7 +39,7 @@ const assetHelp = `素材管理（现有公共 API 与显式本地副本，不�
   asset references copy --input PLAN --directory NOTES --destination COPY --output RECEIPT
   asset references rollback --input PLAN --directory COPY --destination ROLLBACK --post-cutover-refs FILE --output RECEIPT
 profile 输入为 {input: PushInput, profile: AssetProfile}；find 为 {filter: AssetFilter, options: AssetFindOptions}。
-profile、dependencies、comfy-preflight、import plan 和 references 不连接服务端；远端命令使用 --server、--session-file / LANTAI_SESSION_TOKEN。
+profile、dependencies、comfy-preflight、workset audit、import plan/audit 和 references 不连接服务端；远端命令使用 --server、--session-file / LANTAI_SESSION_TOKEN。
 公共选项：--ca-file PEM、--allow-http（仅loopback开发）、--output FILE（私有JSON结果）。
 import 不移动/删除源文件；apply 是显式写入口，先审阅 plan；verify 写入独立验证目录。
 references 仅按显式映射创建独立笔记副本；rollback 另建原文副本并保留显式声明的切换后固定版本引用。
@@ -165,7 +167,7 @@ func runAssets(ctx context.Context, args []string, stdout, stderr io.Writer) int
 				saveErr = errors.New("asset: output parent changed during the operation")
 			}
 			if saveErr == nil {
-				if name == "metadata-plan" || name == "workset-record-prepare" || name == "workset-return-prepare" || name == "workset-adopt-prepare" || name == "recovery-evidence-prepare" {
+				if name == "workset-audit" || name == "import-audit" || name == "metadata-plan" || name == "workset-record-prepare" || name == "workset-return-prepare" || name == "workset-adopt-prepare" || name == "recovery-evidence-prepare" {
 					saveErr = output.WriteOriginal(append(raw, '\n'))
 				} else {
 					saveErr = output.Write(append(raw, '\n'))
@@ -219,6 +221,28 @@ func executeAsset(ctx context.Context, name string, o assetOptions) (any, error)
 			return plan, nil
 		}
 		return c.ApplyMetadataBatch(ctx, plan, o.state)
+	case "workset-audit":
+		if o.directory == "" {
+			return nil, usage("workset audit requires --directory WORKING_COPY")
+		}
+		var receipt client.WorksetReceipt
+		if err := decodeAssetInput(o.input, &receipt); err != nil {
+			return nil, err
+		}
+		out, err := client.AuditLocalWorkset(ctx, receipt, o.directory)
+		if err == nil && !out.Complete {
+			err = errcode.New(errcode.PreconditionFailed, "fixed working copy is incomplete; review audit")
+		}
+		return out, err
+	case "import-audit":
+		if o.directory == "" {
+			return nil, usage("import audit requires --directory SOURCE")
+		}
+		var plan client.ImportPlan
+		if err := decodeAssetInput(o.input, &plan); err != nil {
+			return nil, err
+		}
+		return client.AuditImportPlan(ctx, plan, o.directory)
 	case "comfy-preflight":
 		if o.directory == "" {
 			return nil, usage("comfy-preflight requires --directory SOURCE")

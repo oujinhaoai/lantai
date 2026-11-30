@@ -558,3 +558,62 @@ func TestOnlineBackupDrainsWholeBackgroundIterationBeforeApplicationMutex(t *tes
 		t.Fatal(got)
 	}
 }
+
+// The adapter simulates the durable result of a publication interruption after
+// a real complete package was built; the operations suite separately injects
+// actual publication failures. This exercises the existing online job/resume
+// 入口 and journal without any new approval or path mechanism.
+func TestOnlineBackupResumesVerifiedPackageStage(t *testing.T) {
+	a := openTestApp(t)
+	b := testBackupControl(t, a)
+	var prior operations.RecoveryPackageInfo
+	var temp string
+	b.run = func(ctx context.Context, opts operations.BackupOptions) (operations.BackupManifest, error) {
+		m, err := a.Backup(ctx, opts)
+		if err != nil {
+			return m, err
+		}
+		if m.RecoveryPackage == nil {
+			return m, errors.New("missing synthetic complete package")
+		}
+		prior = *m.RecoveryPackage
+		f, err := os.CreateTemp(opts.Destination, ".recovery-package-")
+		if err != nil {
+			return m, err
+		}
+		temp = f.Name()
+		if err = f.Close(); err != nil {
+			return m, err
+		}
+		if err = os.Rename(operations.RecoveryPackagePath(opts.Destination), temp); err != nil {
+			return m, err
+		}
+		m.RecoveryPackage = nil
+		return m, &operations.RecoveryPackageBuildError{Stage: "publish", Reason: "operation_unsupported"}
+	}
+	started, err := b.Start(BackupRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := waitBackup(t, b, string(started.ID))
+	if first.State != "failed" || first.Error != "backup_package_stage_publish_operation_unsupported" || first.BackupID == "" || first.Package != nil {
+		t.Fatalf("wrong failure receipt: %+v", first)
+	}
+	dest := filepath.Join(b.root, string(started.ID))
+	stat, err := operations.InspectBackupPackage(t.Context(), dest)
+	if err != nil || stat.FinalState != "missing" || stat.TemporaryVerifiedPointCount != 1 {
+		t.Fatalf("wrong staging status: %+v %v", stat, err)
+	}
+	b.run = a.Backup
+	resumed, err := b.Start(BackupRequest{Resume: started.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := waitBackup(t, b, string(resumed.ID))
+	if done.State != "complete" || done.BackupID != first.BackupID || done.Attempt != first.Attempt+1 || done.Package == nil || done.Package.ID != prior.Manifest.PackageID || done.Package.SHA256 != prior.SHA256 {
+		t.Fatalf("resume did not keep exact point: %+v", done)
+	}
+	if _, err = os.Stat(temp); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("published temporary still exists")
+	}
+}
