@@ -3,13 +3,14 @@ package operations
 import (
 	"context"
 	"errors"
-	"github.com/oujinhaoai/lantai/internal/platform/fsutil"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/oujinhaoai/lantai/internal/platform/fsutil"
 )
 
 func privateTempCopy(t *testing.T, dir string, raw []byte) string {
@@ -29,6 +30,32 @@ func privateTempCopy(t *testing.T, dir string, raw []byte) string {
 	}
 	return f.Name()
 }
+func TestRecoveryPackagePrivateTempNames(t *testing.T) {
+	// Exercise both platform name formats even when running on one OS.
+	for _, tc := range []struct {
+		name string
+		want bool
+	}{
+		{recoveryTempPrefix + "0", true},
+		{recoveryTempPrefix + "4294967295", true},
+		{recoveryTempPrefix + "ABCDEFGHIJKLMNOPQRSTUVWXYZ", true},
+		{recoveryTempPrefix + "234567ABCDEFGHIJKLMNOPQRST", true},
+		{recoveryTempPrefix, false},
+		{recoveryTempPrefix + "manual-copy", false},
+		{recoveryTempPrefix + "12345678901", false},
+		{recoveryTempPrefix + "ABCDEFGHIJKLMNOPQRSTUVWXY0", false},
+		{"other-1234", false},
+	} {
+		if got := isRecoveryTempName(tc.name); got != tc.want {
+			t.Errorf("name %q: got %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	actual := privateTempCopy(t, t.TempDir(), []byte("synthetic"))
+	if !isRecoveryTempName(filepath.Base(actual)) {
+		t.Fatal("platform private temp generator name not recognized")
+	}
+}
+
 func TestRecoveryPackageCanonicalStageResume(t *testing.T) {
 	file, m, key := recoveryFixture(t)
 	snapshot := filepath.Join(filepath.Dir(file), "snapshot")
@@ -39,6 +66,10 @@ func TestRecoveryPackageCanonicalStageResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	partial := privateTempCopy(t, snapshot, raw[:len(raw)-1])
+	foreign := filepath.Join(snapshot, recoveryTempPrefix+"manual-copy")
+	if err := os.Rename(privateTempCopy(t, snapshot, raw), foreign); err != nil {
+		t.Fatal(err)
+	}
 	var staged string
 	var stagedInfo os.FileInfo
 	for _, cause := range []error{syscall.ENOSPC, syscall.ENOTSUP, os.ErrPermission} {
@@ -59,7 +90,7 @@ func TestRecoveryPackageCanonicalStageResume(t *testing.T) {
 			t.Fatal("failure reported a final path")
 		}
 		status, e := InspectBackupPackage(t.Context(), snapshot)
-		if e != nil || !status.SnapshotVerified || status.FinalState != "missing" || status.TemporaryCount != 2 || status.TemporaryVerifiedPointCount != 1 || status.TemporaryOtherOrInvalidCount != 1 {
+		if e != nil || !status.SnapshotVerified || status.FinalState != "missing" || status.TemporaryCount != 3 || status.TemporaryVerifiedPointCount != 2 || status.TemporaryOtherOrInvalidCount != 1 {
 			t.Fatalf("status: %+v %v", status, e)
 		}
 	}
@@ -84,8 +115,11 @@ func TestRecoveryPackageCanonicalStageResume(t *testing.T) {
 	if got, err := os.ReadFile(partial); err != nil || len(got) != len(raw)-1 {
 		t.Fatal("partial evidence changed")
 	}
+	if got, err := os.ReadFile(foreign); err != nil || string(got) != string(raw) {
+		t.Fatal("foreign evidence adopted or changed")
+	}
 	status, err := InspectBackupPackage(t.Context(), snapshot)
-	if err != nil || status.FinalState != "verified" || status.TemporaryCount != 1 || status.TemporaryVerifiedPointCount != 0 {
+	if err != nil || status.FinalState != "verified" || status.TemporaryCount != 2 || status.TemporaryVerifiedPointCount != 1 {
 		t.Fatalf("status: %+v %v", status, err)
 	}
 }

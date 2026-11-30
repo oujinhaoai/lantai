@@ -119,6 +119,23 @@ func recoveryTempNames(dir string) ([]string, error) {
 	return names, nil
 }
 
+// Match both private-temp generators used by fsutil: os.CreateTemp uses a
+// decimal random suffix on Unix, while Windows uses crypto/rand.Text (base32).
+// A name is only a candidate hint; private access, identity, full integrity
+// and exact point matching are still mandatory. Unknown names are not adopted.
+func isRecoveryTempName(name string) bool {
+	suffix, ok := strings.CutPrefix(name, recoveryTempPrefix)
+	if !ok || suffix == "" {
+		return false
+	}
+	if len(suffix) <= 10 && strings.IndexFunc(suffix, func(r rune) bool { return r < '0' || r > '9' }) < 0 {
+		return true
+	}
+	return len(suffix) >= 26 && len(suffix) <= 64 && strings.IndexFunc(suffix, func(r rune) bool {
+		return !(r >= 'A' && r <= 'Z' || r >= '2' && r <= '7')
+	}) < 0
+}
+
 func findRecoveryTemp(ctx context.Context, dir string, wanted RecoveryPackageManifest, expectedSize int64) (string, RecoveryPackageInfo, os.FileInfo, error) {
 	var info RecoveryPackageInfo
 	var stat os.FileInfo
@@ -131,10 +148,8 @@ func findRecoveryTemp(ctx context.Context, dir string, wanted RecoveryPackageMan
 		if err := ctx.Err(); err != nil {
 			return "", info, nil, err
 		}
-		// CreatePrivateTemp uses Go's numeric random suffix. A foreign name
-		// is only counted as evidence, even if it happens to contain a package.
-		suffix := strings.TrimPrefix(filepath.Base(name), recoveryTempPrefix)
-		if suffix == "" || strings.IndexFunc(suffix, func(r rune) bool { return r < '0' || r > '9' }) >= 0 {
+		// A foreign name is only counted as evidence, even if it contains a package.
+		if !isRecoveryTempName(filepath.Base(name)) {
 			continue
 		}
 		st, err := os.Lstat(name)
