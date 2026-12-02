@@ -27,9 +27,9 @@ func textRunnerCommand(ctx context.Context, c *client.Client, action string, o o
 		body, err := json.Marshal(result)
 		return client.Response{Status: 200, Body: body}, err
 	}
-	if action == "comfy" {
+	if action == "comfy" || action == "comfy-status" {
 		if o.input == "" || o.state == "" || o.directory == "" {
-			return client.Response{}, usage("runner comfy requires --input, --directory and --state")
+			return client.Response{}, usage("runner comfy/comfy-status requires --input, --directory and --state")
 		}
 		raw, err := readInputBytes(o.input)
 		if err != nil {
@@ -42,7 +42,12 @@ func textRunnerCommand(ctx context.Context, c *client.Client, action string, o o
 		if err = strictDecode(raw, &plan); err != nil {
 			return client.Response{}, err
 		}
-		result, err := c.RunComfyProduction(ctx, plan, o.directory, o.state)
+		var result client.ComfyProductionReceipt
+		if action == "comfy-status" {
+			result, err = c.InspectComfyProduction(ctx, plan, o.directory, o.state)
+		} else {
+			result, err = c.RunComfyProduction(ctx, plan, o.directory, o.state)
+		}
 		if err != nil {
 			return client.Response{}, err
 		}

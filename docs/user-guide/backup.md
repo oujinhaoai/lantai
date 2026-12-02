@@ -4,7 +4,7 @@
 
 如果快照已完成而最终完整包不存在，管理员查看脱敏阶段/原因，并可在获准本机针对该独立快照执行 `lantai backup-package-status -snapshot <selected-complete-snapshot-directory>`。原任务续传只可采用唯一已核验、精确匹配原捕获点和当前恢复材料的临时包，不自动删除未知临时文件或降低安全校验。此状态不证明具体现实设备的故障根因或恢复成功。详见[恢复包诊断](../recovery-package.md)。
 
-当前仍每次生成完整独立恢复包。设备管理员如需规划后续增量优化，可在获准的本机对两份已验证完整包使用 `lantai backup-evaluate -baseline <earlier-complete.lantai> -candidate <later-complete.lantai>`，仅估算相同不可变原件可复用字节；不改变原包、不会更新计划或删除文件，不证明增量恢复已实现。完整备份和独立恢复仍按以下流程。
+当前仍每次生成完整独立恢复包。设备管理员如需规划后续增量优化，可在获准的本机对两份已验证完整包使用 `lantai backup-evaluate -baseline <earlier-complete.lantai> -candidate <later-complete.lantai>`，仅估算相同不可变原件可复用字节；不改变原包、不会更新计划或删除文件，不证明增量恢复已实现。设备管理员也可显式使用 [离线共享备份根](../design/incremental-backup-evaluation.md#已实现的离线共享存储首切片) 的 `backup-store import/export` 保存已完成包的共享 CAS 并逐点导出原字节完整包（仅 macOS/Linux 专用私有本机持久目录）；不是在线增量、不可直接当恢复包、不自动删除原包。仍需原全量捕获及独立导出；完整备份和独立恢复仍按以下流程。
 
 ## 网页备份前提
 

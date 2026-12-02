@@ -1,6 +1,6 @@
 # 增量备份评估：先量化不可变原件复用，不改变完整恢复点
 
-所有者：T08 / operations。当前完整备份仍由同一 core 在既有维护屏障内捕获四权威库、可变文件与 CAS 清单，遵守 backup pin、完整核验、COMPLETE 和自包含恢复包协议。见[共同备份与恢复](../contracts/backup-restore.md)、[自包含恢复包](../recovery-package.md)。本轮只交付评价工具，不启用增量备份、自动清理、链式恢复、新存储位置或新的审批路径。
+所有者：T08 / operations。当前完整备份仍由同一 core 在既有维护屏障内捕获四权威库、可变文件与 CAS 清单，遵守 backup pin、完整核验、COMPLETE 和自包含恢复包协议。见[共同备份与恢复](../contracts/backup-restore.md)、[自包含恢复包](../recovery-package.md)。此前交付只读评价和可靠发布续传；当前增加已完成包的离线共享存储首切片，不启用在线增量捕获、自动清理、链式恢复或新的审批路径。
 
 ## 方案比较
 
@@ -32,7 +32,7 @@ lantai backup-evaluate -baseline <earlier-complete.lantai> -candidate <later-com
 
 依据两份真实合成完整包验证重复原件、新原件、旧目录兼容、完整性拒绝与分别空目录恢复：`go test ./tests/integration -run '^TestVerifiedBackupReuseEvaluationAndIndependentRestore$'`。实际独立恢复仍走原密钥轮换、凭据失效和对账门闩；测试记录不把估算命令输出冒充恢复证据。生产 NAS、实际容量、吞吐、长期 RPO/RTO、增量实现及独立验收未由此证明。
 
-## 下一阶段设计：共享 CAS 与可独立导出的完整恢复点（未实现）
+## 在线增量捕获、共享 CAS 与清理的下一阶段设计（未实现）
 
 选择同一实例、恢复代次和密钥身份内的专用私有备份根。共享库不是活动实例 CAS；禁止硬链接到源数据或把活动 CAS 当成恢复依赖。每个恢复点仍有自己的四权威库、可变文件、恢复材料、捕获时间、完整清单和水位。点清单列出自己所需的全部不可变对象（规范路径、大小、SHA-256），不依赖另一个点的 manifest 或差分链；共享对象缺失时该点不可用。逻辑独立不代表物理自包含，离机/单包交付必须先生成并核验原 `lantai.recovery-package/v1`，不能把对象库目录当成独立恢复包。
 
@@ -42,4 +42,20 @@ lantai backup-evaluate -baseline <earlier-complete.lantai> -candidate <later-com
 4. **保护和清理**：对所有已接受点、未完成但仍受保护的 capture、独立恢复/导出 pin、明确保留窗口与 Hold 作引用集合；删除先由真实管理员审定，分阶段记录退役/隔离清单。任何未知、读坏清单、并发恢复或代次不符均阻止 GC；不从 `backup-evaluate` 的 baseline-only 字节直接推导删除许可。崩溃后对账、延迟隔离与再扫描；实际清除独立验收，默认不自动启用。没有单一文件 refcount 漂移作唯一权威。
 5. **完整导出和恢复**：在点及所有共享对象的持久 pin 内重建私有独立 v1 目录，再沿现有恢复包无覆盖发布、最终回读、独立恢复过程，不改变旧包格式或审批路径；导出/恢复失联不得释放仍有用的 pin 或盲目删除源对象。先以两个点 A/B 共用、不同和删除过的合成对象测试，再覆盖任何持久边界中断、损坏/缺失、越权、恢复并发、容量和保留清理，以真实独立空目标复验时代/密钥/历史素材和撤销删除事实。最后分别在目标文件系统测空间、耗时和 RPO/RTO。
 
-本轮 P0 只交付现有完整包的可靠发布续传与诊断，不引入共享库、点格式、GC 或新的恢复真源。此前只读 `backup-evaluate` 仍是容量评估入口；设计不能充作增量备份验收。
+## 已实现的离线共享存储首切片
+
+仅在 macOS/Linux 真实本机持久文件系统中，设备管理员明确选择一个**已完成且私有**的 `lantai.recovery-package/v1` 包和独立、专用空根（或原共享根），另选私有导出目录。网络文件系统、FUSE、未识别类型、tmpfs、Windows 的本首切片均拒绝；不静默降级。不读取运行实例、无网络请求、无自动迁移：
+
+```sh
+lantai backup-store import -store <dedicated-private-store> -package <complete.lantai>
+lantai backup-store export -store <dedicated-private-store> -backup-id <original-backup-id> -package <private-export-dir>/point.lantai
+lantai backup-verify -backup <private-export-dir>/point.lantai
+```
+
+- 先核验原包（原描述符、完整原件摘要与清单、SQLite 四库与冻结文件），在共享根内创建临时独立全量快照验收空间（先按原包大小保守检查余量，验证后释放本次暂存，再安装新对象）。初次根绑定 instance/epoch/key ID **及实际恢复材料 SHA**，其他身份与材料不得混用。必须为敏感恢复材料提供同等私有保护、独立磁盘与容量；每个包依然是敏感 bearer artifact。该根不是运行数据根或可直接 `restore` 的格式。
+- 原包头、原点的非 CAS 条目（包括恢复材料）存入独立点，仅 `snapshot/blobs/sha256/...` 的精确规范 CAS 原件按 SHA 进入共享 `objects/`。每个恢复点持有原包完整清单和所有依赖，不引用另一点；原包、其他点和对象永不被自动删除或覆盖。返回 `new_blob_count/bytes`、`reused_blob_count/bytes` 为这次写入和回读的实际计数，不是底层文件系统实际分配量，也不是最终成本估算。
+- 本机独占锁串行化写入与导出。每个文件私有、独立拷贝、核验内容、刷盘、无替换发布、目录刷盘与回读。`point.json` 绑定原包 SHA/尺寸/原始包头 SHA；所有条目可重建精确原包后才写独立 `COMPLETE`。重入原包可复验并安装缺失文件；不同原包、损坏对象、陌生目录/链接和权限错误拒绝且保留现场。不自动修复损坏对象或清除中断遗留。
+- 导出只接受完整点，重读所有原件，逐字节重建原包（保留原 package ID 和 SHA-256），独立私有临时包完整核验后无覆盖发布，最终复验。原目标存在只承认相同且重新核验的包；缺失共享对象即使早先导出过也拒绝确认当前共享点。完全离开存储根即可走原 `restore`，不改密钥轮换、撤销和人工对账门闩。
+- 两点共享库为逻辑独立，并非物理独立保护；要保留独立导出并建立分离的保护副本。离线导入仍需要原完整包以及一份暂时完整快照的空间；不能用来省略现有全量快照、改变在线备份计划或直接处理 NAS 故障。网络/物理断电、目标文件系统容量 RPO/RTO、原点缺失后的生产恢复、点退役、pin/GC、长期保留和在线增量捕获另验。
+
+开发验收：`go test ./internal/operations ./cmd/lantai ./tests/integration -run '^(TestBackupStoreIndependentPointsAndRefusal|TestLocalBackupRestoreCommandLifecycle|TestVerifiedBackupReuseEvaluationAndIndependentRestore)$' -count=1`，真实合成 A/B 的共用、独有及删除对象、COMPLETE 未决、同点重入、不同恢复材料拒绝、缺失/损坏、原包不改写、独立导出与原恢复门禁；不替代目标环境验收。

@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -90,6 +93,68 @@ func TestVerifiedBackupReuseEvaluationAndIndependentRestore(t *testing.T) {
 	}
 	if _, err = operations.EvaluateBackupReuse(t.Context(), p1, tampered); err == nil {
 		t.Fatal("tampered package evaluated")
+	}
+	// Add the offline sharing slice without changing the existing restore gate.
+	// Windows remains explicitly unsupported for the new private-store format.
+	if runtime.GOOS == "darwin" || runtime.GOOS == "linux" {
+		outdir := filepath.Join(dir, "exports")
+		if err = os.Mkdir(outdir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		store := filepath.Join(dir, "shared-store")
+		var points []operations.BackupStoreReceipt
+		for n, src := range []string{p1, p2} {
+			var imported operations.BackupStoreReceipt
+			var e error
+			if os.Getenv("LANTAI_RUNNER_BINARY") != "" {
+				var stdout, stderr bytes.Buffer
+				if code := invokeRunnerCLI(t, []string{"backup-store", "import", "-store", store, "-package", src}, &stdout, &stderr); code != 0 {
+					t.Fatalf("binary store import %d %s", code, stderr.String())
+				}
+				e = json.Unmarshal(stdout.Bytes(), &imported)
+			} else {
+				imported, e = operations.ImportBackupStore(t.Context(), store, src)
+			}
+			if e != nil || imported.State != "complete" || imported.NewBlobCount < 1 {
+				t.Fatal("shared import", imported, e)
+			}
+			if n == 1 && (imported.ReusedBlobCount != result.IdenticalBlobCount || imported.ReusedBlobBytes != result.IdenticalBlobBytes) {
+				t.Fatal("actual reuse differs from estimate", imported)
+			}
+			points = append(points, imported)
+			// Remove the original path from the test namespace without deleting
+			// its bytes; exporting must not reopen the original package.
+			if e = os.Rename(src, src+".held"); e != nil {
+				t.Fatal(e)
+			}
+		}
+		for n, imported := range points {
+			target := filepath.Join(outdir, fmt.Sprintf("independent-%d.lantai", n))
+			var exported operations.BackupStoreReceipt
+			var e error
+			if os.Getenv("LANTAI_RUNNER_BINARY") != "" {
+				var stdout, stderr bytes.Buffer
+				if code := invokeRunnerCLI(t, []string{"backup-store", "export", "-store", store, "-backup-id", string(imported.BackupID), "-package", target}, &stdout, &stderr); code != 0 {
+					t.Fatalf("binary store export %d %s", code, stderr.String())
+				}
+				e = json.Unmarshal(stdout.Bytes(), &exported)
+			} else {
+				exported, e = operations.ExportBackupStore(t.Context(), store, imported.BackupID, target)
+			}
+			if e != nil || exported.PackageSHA != imported.PackageSHA || exported.State != "exported" {
+				t.Fatal("independent export", exported, e, errors.Unwrap(e))
+			}
+			if n == 0 {
+				p1 = target
+			} else {
+				p2 = target
+			}
+		}
+		// The old shared root is absent during actual full-package restoration.
+		if err = os.Rename(store, store+".held"); err != nil {
+			t.Fatal(err)
+		}
+
 	}
 	// Restore each original independently into a new empty target, with the
 	// normal credential rotation/reconciliation gate still in force.

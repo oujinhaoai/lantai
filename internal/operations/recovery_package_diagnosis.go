@@ -14,6 +14,7 @@ import (
 	"github.com/oujinhaoai/lantai/internal/contract/digest"
 	"github.com/oujinhaoai/lantai/internal/contract/errcode"
 	"github.com/oujinhaoai/lantai/internal/contract/ids"
+	"github.com/oujinhaoai/lantai/internal/platform/fsutil"
 	"github.com/oujinhaoai/lantai/internal/storage/fileop"
 )
 
@@ -61,7 +62,7 @@ func recoveryBuildError(stage string, err error) error {
 		reason = "permission_denied"
 	case fileop.Classify(err) == errcode.StorageFull:
 		reason = "insufficient_space"
-	case errors.Is(err, syscall.ENOTSUP), errors.Is(err, syscall.ENOSYS), errors.Is(err, syscall.EXDEV):
+	case errors.Is(err, fsutil.ErrUnsupported), errors.Is(err, syscall.ENOTSUP), errors.Is(err, syscall.ENOSYS), errors.Is(err, syscall.EXDEV):
 		reason = "operation_unsupported"
 	case fileop.Classify(err) == errcode.StorageUnavailable:
 		reason = "storage_unavailable"

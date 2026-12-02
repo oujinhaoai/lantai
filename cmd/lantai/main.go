@@ -48,6 +48,7 @@ var commands = []command{
 	{"backup", "共同备份、续传、取消和本机备份统计", runBackup},
 	{"backup-verify", "只读校验完整备份清单、四库和文件摘要", runBackupVerify},
 	{"backup-package-status", "本机只读核验完成快照、最终包与保留临时包的聚合状态", runBackupPackageStatus},
+	{"backup-store", "离线导入完整恢复包到共享存储并独立全量导出", runBackupStore},
 	{"backup-evaluate", "离线核验两份完整备份并估算相同 CAS 字节复用机会", runBackupEvaluate},
 	{"restore", "向空目录恢复，轮换密钥并保持维护状态", runRestore},
 	{"restore-complete", "核验凭据、索引和本机对账后完成恢复", runRestoreComplete},

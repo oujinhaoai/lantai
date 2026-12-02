@@ -28,6 +28,8 @@ lantai backup -home <data-root> -cancel <backup-id>
 
 现有备份仍是完整、独立的保护点。设备管理员可用 `lantai backup-evaluate -baseline <earlier-complete.lantai> -candidate <later-complete.lantai>` 对两份已完成并重新核验的同实例/恢复代次/密钥身份备份统计相同 CAS 原件的理论复用量；兼容旧快照目录。只输出聚合评估，不改变任何备份、数据、审批、保留或恢复格式，不能代替完整备份或实际恢复。方案、计算与未验边界见[增量备份评估](../design/incremental-backup-evaluation.md)。
 
+专用本机离线 `backup-store import/export` 可将已完成的原完整包导入私有 macOS/Linux 共享根，精确绑定实例/恢复代次/密钥材料；原 CAS 仅同内容复用，每个点保留原完整包清单，导出字节一致的原格式包后仍走既有恢复门禁。不接入运行态、不迁移或删除原包，不自动清理。见同一[离线存储首切片](../design/incremental-backup-evaluation.md#已实现的离线共享存储首切片)。
+
 ## 空目录恢复与凭据处理
 
 ```sh

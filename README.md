@@ -91,7 +91,7 @@ MCP 补充任务管理、显式 Flow 派发、Run 取消/对账、Job 操作与�
 
 固定业务 Flow 另提供显式版本 2+ 的[并行质检汇合](docs/contracts/parallel-qa.md)：2–4 个独立 checker 分支、全结束后返工或全通过后真人审定；旧顺序定义及显式派发维持不变。
 
-显式本机 `runner comfy` 提供[固定素材 ComfyUI 生产回收](docs/contracts/comfy-production.md) 首切片：固定工作集、单次渲染 attempt、对账、技术质检与来源绑定入藏；归档幂等不等同渲染去重，真实模型/GPU 另验。
+显式本机 `runner comfy` 提供[固定素材 ComfyUI 生产回收](docs/contracts/comfy-production.md) 首切片：固定工作集、单次渲染 attempt、对账、技术质检与来源绑定入藏；`runner comfy-status` 只读原 attempt。可选已授权登记与 boot 证据不证明远程节点身份或未执行；归档幂等不等同渲染去重，v0.47.0 合成支持、实际模型/GPU/跨机另验。
 
 显式本机 `runner text` 提供[受控文稿 Runner](docs/contracts/production-runner.md) 首个切片：选择单一新文稿任务，使用隔离 Hermes 文本调用，沿用服务端租约、预算观察、检查点及提交；默认无自动扫描、无托管宿主、人审不变。
 
@@ -105,7 +105,7 @@ CLI/MCP 已提供私人固定工作集记录的列举、保存/重开、原状�
 
 `runner queue/status/nodes` 为当前授权范围内的手动任务候选、原私有 Runner 与服务端独立对账、设备登记观察；不自动派发或探测节点，预算及人工审批规则不变。`asset workset audit` 复验固定工作集本机实际字节及依赖，`asset import audit` 复验原计划并按声明项目估算重复字节；不授予远程权限、不自动合并/删除。后续跨机、多模态与短剧[分阶段设计](docs/design/production-next-slices.md)尚未实施。
 
-现行完整备份格式和独立恢复不变；管理员本机 `backup-evaluate` 只读核验两份同实例/代次完整包或兼容快照，估算相同不可变 CAS 字节，未建立增量备份链或复用存储。见[增量备份评估](docs/design/incremental-backup-evaluation.md)。
+现行完整备份格式和独立恢复不变；管理员本机 `backup-evaluate` 只读核验两份同实例/代次完整包或兼容快照，估算相同不可变 CAS 字节；`backup-store import/export` 在本机 macOS/Linux 专用私有目录中离线导入已经完成的包，复用已核验 CAS 原件并逐点导出字节完全相同的独立完整包。不引入在线增量捕获、GC 或新恢复格式。见[增量备份评估](docs/design/incremental-backup-evaluation.md)。
 
 固定版本比较、PNG/JPEG/WebP缩略图与PNG代理、受限OBJ/内嵌GLB结构与线框、PCM16 WAV峰值、固定两版图像并排及Unicode工作集TAR已有CLI/MCP[有界派生入口](docs/contracts/asset-derivations.md)；实际源授权与字节重验，产物和完整回执私有保存，拒绝后不自动换用途。
 

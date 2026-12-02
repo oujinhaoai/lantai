@@ -1872,6 +1872,16 @@
       "reason": "Explicit opt-in fixed workset and local isolated ComfyUI adapter; coordinates existing resource APIs and keeps render reconciliation separate from archive idempotency."
     },
     {
+      "id": "runnerComfyStatus",
+      "cli": [
+        "runner comfy-status"
+      ],
+      "mcp": [],
+      "skill": [],
+      "classification": "cli_only",
+      "reason": "Read-only original private ComfyUI attempt and authorized fixed input metadata; no live backend contact, dispatch, node grant or approval."
+    },
+    {
       "id": "runnerNodes",
       "cli": [
         "runner nodes"

@@ -372,16 +372,26 @@ func readRecoveryHeader(f *os.File) (RecoveryPackageInfo, int64, error) {
 	if _, err = f.Seek(0, io.SeekStart); err != nil {
 		return info, 0, err
 	}
+	return parseRecoveryHeader(f, st.Size())
+}
+
+// parseRecoveryHeader also validates a retained original package prefix.
+func parseRecoveryHeader(r io.Reader, totalSize int64) (RecoveryPackageInfo, int64, error) {
+	var info RecoveryPackageInfo
+	var err error
+	if totalSize < int64(len(recoveryMagic)+8+32) || totalSize > recoverySizeLimit {
+		return info, 0, errors.New("recovery package: invalid size")
+	}
 	magic := make([]byte, len(recoveryMagic))
-	if _, err = io.ReadFull(f, magic); err != nil || string(magic) != recoveryMagic {
+	if _, err = io.ReadFull(r, magic); err != nil || string(magic) != recoveryMagic {
 		return info, 0, errors.New("recovery package: unsupported format")
 	}
 	var size uint64
-	if err = binary.Read(f, binary.BigEndian, &size); err != nil || size == 0 || size > recoveryHeaderLimit {
+	if err = binary.Read(r, binary.BigEndian, &size); err != nil || size == 0 || size > recoveryHeaderLimit {
 		return info, 0, errors.New("recovery package: invalid manifest size")
 	}
 	raw := make([]byte, int(size))
-	if _, err = io.ReadFull(f, raw); err != nil {
+	if _, err = io.ReadFull(r, raw); err != nil {
 		return info, 0, err
 	}
 	if _, err = canonjson.Canonicalize(raw); err != nil {
@@ -423,10 +433,10 @@ func readRecoveryHeader(f *os.File) (RecoveryPackageInfo, int64, error) {
 		}
 		total += item.Size
 	}
-	if keyCount != 1 || !seen["snapshot/manifest.json"] || !seen["snapshot/complete"] || total != st.Size() {
+	if keyCount != 1 || !seen["snapshot/manifest.json"] || !seen["snapshot/complete"] || total != totalSize {
 		return info, 0, errors.New("recovery package: incomplete or trailing data")
 	}
-	info.Size = st.Size()
+	info.Size = totalSize
 	return info, offset, nil
 }
 
@@ -569,12 +579,18 @@ func ExtractRecoveryPackage(ctx context.Context, file, snapshot string, consumeK
 	if err != nil {
 		return zero, err
 	}
-	if consumeKey == nil {
-		return zero, errors.New("recovery package: recovery material consumer required")
-	}
 	if _, err = independentTarget(file, snapshot); err != nil {
 		return zero, err
 	}
+	return extractVerifiedRecovery(ctx, f, info, offset, snapshot, consumeKey)
+}
+
+func extractVerifiedRecovery(ctx context.Context, f *os.File, info RecoveryPackageInfo, offset int64, snapshot string, consumeKey func(io.Reader) error) (RecoveryPackageInfo, error) {
+	var zero RecoveryPackageInfo
+	if consumeKey == nil {
+		return zero, errors.New("recovery package: recovery material consumer required")
+	}
+	var err error
 	if err = os.Mkdir(snapshot, 0700); err != nil {
 		return zero, err
 	}
