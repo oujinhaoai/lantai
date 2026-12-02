@@ -3,7 +3,7 @@
 `lantai runner comfy` 将已有固定工作集、依赖预检和入藏客户端串在一起。
 不改 ComfyUI 的执行协议，不要求运行在 Lantai 核心内；默认不启动任何服务、
 不扫描任务、不访问远程 GPU、不下载模型。仅支持操作人员选定的本机
-ComfyUI **v0.42.5** 隔离 loopback HTTP 服务。操作人员必须确保此服务
+ComfyUI **v0.42.5** 隔离 loopback HTTP 服务；另可显式选择 **v0.47.0** 的有界兼容路径（只合成验证，需同时指定已授权登记 `node_id`，仍是 loopback）。操作人员必须确保此服务
 实际使用传入的独立运行目录、关闭自定义/API 节点、禁用联网及缓存，不读取其他
 模型目录（尤其避免同名模型缓存）；本机端口、版本及节点列表不是完整环境/模型加载证明。
 
@@ -79,6 +79,13 @@ lantai runner comfy --server https://gateway.example --session-file session.json
   固定 upload/commit/operation 和输入摘要；归档响应丢失单独重读/重放原键，
   绝不重复渲染。重复成功回执还核对当前服务端版本 manifest。
 
+## 可选节点登记与原 attempt 的 boot 观察
+
+- `node_id` 为 Lantai 现有设备 ID（可省略于旧 v0.42.5；v0.47.0 必须提供）。原 `GET /api/v1/devices/{device_id}` 由既有权限、真人会话与项目/所有者控制；登记需 active 且工作区 binding 对应准确本机运行目录，记录设备 ID 与原计划/graph/UUID。未授予 Agent 真人权限、工作节点控制权或跨机访问权。登记和本机 loopback 选择仍不是实际物理节点/服务或 GPU 证明。
+- `/system_stats` 的可选 `system.server_boot_id`（兼容顶层同名，两个值同时出现必须一致）仅在登记校验通过时采纳。以 2026-12-02 核对上游 [v0.47.0 server.py](https://github.com/Comfy-Org/ComfyUI/blob/v0.47.0/server.py#L698-L746)，原生返回未包含该字段；支持的是可信本地观察者可选扩展的合成兼容，不宣称上游已提供 boot ID。不会把裸端点自报值用作节点身份或去重键。
+- POST 前同一私有 journal 原子落盘原 dispatch boot 摘要（不存原 token），重读登记与版本，查询前后核对 boot。`same_boot` 只是原运行的辅助证据；`unknown_boot`（原 dispatch 无 boot、或旧 boot 目前缺失）不证明未执行，不在之后重新绑定新的 boot。原 boot 已知而现场缺失时保留 unresolved；原来即缺失时仍仅允许原精确 graph/history/产物的既有正向证据。原 boot 已知且变化后持久锁定 `changed_boot`/unresolved，哪怕稍后旧值再次出现也不自动确认或重发；登记失效/运行信息无法读取保留 `node_or_runtime_unobserved`。无 boot ID 的旧计划仍按原 graph/history 对账，`node_unverified` 不提供更强判断。
+- `runner comfy-status` 使用与运行完全相同的 `--input`、`--directory`、`--state`、会话与服务参数。只读原私有 journal、复验原计划和当前固定输入读取权限，返回历史状态、attempt、摘要、boot 分类及可用回执；没有联系 ComfyUI（包括本机）、没有重新派发、没有写文件或宣称为 live 探测。未知状态交由有权人员查实原运行，不由命令改变审批状态。
+
 ## 开发验证
 
 ```sh
@@ -88,7 +95,7 @@ LANTAI_COMFY_SOURCE=/path/to/isolated-comfy-source \
 go test ./tests/integration -run '^TestComfyProductionReconcileAndArchive$' -count=1
 ```
 
-默认合成服务模拟接受后响应丢失、丢失 history 且产物存在仍未决、队列已见后重启、
+默认合成服务模拟接受后响应丢失、丢失 history 且产物存在仍未决、队列已见后重启、实际隔离 Lantai 设备登记 + v0.47.0 模拟的同 boot、变更、缺失、撤销、错误工作区、Agent 拒绝与只读 CLI 状态，
 固定模型清单绑定及单独真实 Lantai 提交响应丢失；显式环境变量启动实际独立 CPU
 ComfyUI stock 节点，检查源旧版、逐像素缩放、原入藏和重复归档，关闭测试进程。
 可额外指定 `LANTAI_RUNNER_BINARY` 为当前候选实际构建的 lantai，以子进程执行 CLI。

@@ -38,7 +38,7 @@ pull --purpose：archive_review（默认）| reference | production | generative
 协作命令：task | flow | run | job | node | message | review | rights | evidence | trash | human | context | events | resync | inbox。
 受控文稿：runner text --input PLAN.json --state PRIVATE_DIRECTORY；仅显式选定单文稿任务与隔离本机 Hermes。
 中文候选检索：search candidates --project ID --mode terms|similar --query TEXT（similar 也可用 --similar-to ASSET_ID）[--tag TAG --limit 20]。
-固定 ComfyUI：runner comfy --input PLAN.json --directory ISOLATED_RUNTIME --state PRIVATE_DIRECTORY。
+固定 ComfyUI：runner comfy --input PLAN.json --directory ISOLATED_RUNTIME --state PRIVATE_DIRECTORY；相同参数 runner comfy-status 只读已存 attempt。
 只读管理：runner queue/nodes --project ID [--limit 20 --cursor ID]；runner status --state PRIVATE_DIRECTORY。
 里程碑：milestone list/set/progress --project ID；set --input REQUEST --idempotency-key KEY；progress --id MILESTONE。
 扩展：plugin import/list/enablements/probe/commands（启停经 human prepare 的 extension_enable/extension_disable）；

@@ -27,7 +27,9 @@ import (
 	"github.com/oujinhaoai/lantai/internal/catalog"
 	"github.com/oujinhaoai/lantai/internal/catalog/manifest"
 	"github.com/oujinhaoai/lantai/internal/client"
+	dc "github.com/oujinhaoai/lantai/internal/contract/device"
 	"github.com/oujinhaoai/lantai/internal/contract/errcode"
+	"github.com/oujinhaoai/lantai/internal/contract/ids"
 	"github.com/oujinhaoai/lantai/internal/identity"
 	"github.com/oujinhaoai/lantai/internal/operations"
 	"github.com/oujinhaoai/lantai/internal/storage"
@@ -55,6 +57,9 @@ type comfyMock struct {
 	result    []byte
 	missing   bool
 	queued    bool
+	version   string
+	boot      string
+	stats     int
 	mu        sync.Mutex
 	calls     int
 	id        string
@@ -69,7 +74,16 @@ func (m *comfyMock) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	switch {
 	case r.URL.Path == "/system_stats":
-		fmt.Fprint(w, `{"system":{"comfyui_version":"0.42.5"}}`)
+		m.stats++
+		version := m.version
+		if version == "" {
+			version = "0.42.5"
+		}
+		system := map[string]string{"comfyui_version": version}
+		if m.boot != "" {
+			system["server_boot_id"] = m.boot
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"system": system})
 	case r.URL.Path == "/object_info/LoadImage":
 		fmt.Fprint(w, `{"LoadImage":{"input":{"required":{"image":[["synthetic.png"]]}}}}`)
 	case r.URL.Path == "/object_info/CheckpointLoaderSimple":
@@ -294,6 +308,152 @@ func TestComfyProductionReconcileAndArchive(t *testing.T) {
 				if !found {
 					t.Fatal("fixed provenance missing")
 				}
+			}
+		})
+	}
+	// v0.47.0 compatibility is a synthetic loopback observer, not a real GPU
+	// or cross-machine attestation. Registration is read from the actual core.
+	e.setRole(e.admin.Context.PrincipalID, identity.RoleContributor, true)
+	for _, scenario := range []string{"same", "changed", "missing", "missing_after", "revoked", "agent_denied", "workspace_mismatch"} {
+		t.Run("registered_observer_"+scenario, func(t *testing.T) {
+			base, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			directory, state := filepath.Join(base, "runtime"), filepath.Join(base, "state")
+			mock := &comfyMock{t: t, directory: directory, result: result, queued: true, version: "0.47.0", boot: "synthetic-boot-a"}
+			if scenario == "missing" {
+				mock.boot = ""
+			}
+			server := httptest.NewServer(mock)
+			defer server.Close()
+			// Real enrollment, independent narrowly scoped human worker session,
+			// and explicit separate human approval; no new device capability.
+			worker, err := e.id.Login(t.Context(), identity.LoginRequest{Name: "ada", Password: adminPassword, Code: e.fresh(), Channel: identity.ChannelCLI, Scopes: []identity.Scope{identity.ScopeRead, identity.ScopeIngest, identity.ScopeOrganize}, Projects: []ids.ID{e.project.ProjectID}, TTL: 10 * time.Minute})
+			if err != nil {
+				t.Fatal(err)
+			}
+			human := e.login()
+			workspaceBinding := shaOf([]byte(directory))
+			if scenario == "workspace_mismatch" {
+				workspaceBinding = shaOf([]byte("different synthetic workspace"))
+			}
+			claim, err := app.DeviceClaim(t.Context(), worker.Context, e.key(), dc.Claim{ProjectID: e.project.ProjectID, Alias: "synthetic-comfy", WorkspaceAlias: "selected", WorkspaceBinding: workspaceBinding, Actions: []string{"import.plan"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			node, err := app.DeviceApprove(t.Context(), human.Context, e.key(), claim.Device.ID, dc.ApproveDevice{ExpectedRevision: claim.Device.Revision, ClaimCode: claim.ClaimCode, WorkspaceAlias: claim.Device.WorkspaceAlias, WorkspaceBinding: claim.Device.WorkspaceBinding})
+			if err != nil || node.State != "active" {
+				t.Fatal("verified registration", node, err)
+			}
+			hc, err := client.New(client.Config{BaseURL: gateway.URL, SessionToken: human.Token, AllowHTTP: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer hc.Close()
+			plan := client.ComfyProductionPlan{ProjectID: e.project.ProjectID, Workset: client.WorksetInput{Schema: client.WorksetSchema, Entries: []client.WorksetEntry{{AssetID: string(wf.AssetID), VersionID: string(wf.VersionID), Destination: "scene"}, {AssetID: string(source.AssetID), VersionID: string(source.VersionID), Destination: "input"}}, Entrypoints: []string{"scene/workflow.json"}}, Workflow: "scene/workflow.json", Endpoint: server.URL, Version: "0.47.0", NodeID: node.ID, Slug: "comfy-observer-" + scenario, Rights: rights, MaxInputBytes: 1 << 20, MaxOutputBytes: 1 << 20, Width: 64, Height: 48, WaitMS: 1000}
+			if scenario == "workspace_mismatch" {
+				if _, err = hc.RunComfyProduction(t.Context(), plan, directory, state); err == nil || mock.count() != 0 {
+					t.Fatal("mismatched workspace dispatched", err)
+				}
+				return
+			}
+			if scenario == "agent_denied" {
+				if _, err = c.RunComfyProduction(t.Context(), plan, directory, state); err == nil || mock.count() != 0 {
+					t.Fatal("agent acquired human node capability", err)
+				}
+				return
+			}
+			first, err := hc.RunComfyProduction(t.Context(), plan, directory, state)
+			if err == nil || first.PromptID == "" || first.NodeID != node.ID || mock.count() != 1 {
+				t.Fatal("dispatch evidence", first, err)
+			}
+			mock.mu.Lock()
+			mock.queued = false
+			if scenario == "changed" || scenario == "missing" {
+				mock.boot = "synthetic-boot-b"
+			}
+			if scenario == "missing" {
+				mock.missing = true
+			}
+			if scenario == "missing_after" {
+				mock.boot = ""
+			}
+			mock.mu.Unlock()
+			if scenario == "revoked" {
+				if _, err = app.DeviceRevoke(t.Context(), human.Context, e.key(), node.ID, dc.Control{ExpectedRevision: node.Revision}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// New Client instance proves the original attempt lives in durable
+			// private state, not a process-local dispatch cache.
+			hc.Close()
+			fresh, err := client.New(client.Config{BaseURL: gateway.URL, SessionToken: human.Token, AllowHTTP: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer fresh.Close()
+			second, err := fresh.RunComfyProduction(t.Context(), plan, directory, state)
+			if second.PromptID != first.PromptID || mock.count() != 1 {
+				t.Fatal("duplicated attempt", second, err)
+			}
+			switch scenario {
+			case "same":
+				if err != nil || second.State != "archived" || second.BootEvidence != "same_boot" || second.Version == nil {
+					t.Fatal("same boot reconciliation", second, err)
+				}
+			case "changed":
+				if errcode.CodeOf(err) != errcode.OperationNeedsReconciliation || second.State != "unresolved" || second.BootEvidence != "changed_boot" || second.Version != nil {
+					t.Fatal("boot discontinuity did not stay unresolved", second, err)
+				}
+				mock.mu.Lock()
+				mock.boot = "synthetic-boot-a"
+				mock.mu.Unlock()
+				again, e := fresh.RunComfyProduction(t.Context(), plan, directory, state)
+				if errcode.CodeOf(e) != errcode.OperationNeedsReconciliation || again.BootEvidence != "changed_boot" || mock.count() != 1 {
+					t.Fatal("discontinuity erased", again, e)
+				}
+			case "missing", "missing_after":
+				if errcode.CodeOf(err) != errcode.OperationNeedsReconciliation || second.State != "unresolved" || second.BootEvidence != "unknown_boot" {
+					t.Fatal("missing original boot inferred", second, err)
+				}
+			case "revoked":
+				if errcode.CodeOf(err) != errcode.OperationNeedsReconciliation || second.State != "unresolved" || second.BootEvidence != "node_or_runtime_unobserved" {
+					t.Fatal("revoked registry accepted", second, err)
+				}
+			}
+			changedPlan := plan
+			changedPlan.NodeID = ids.New()
+			if _, e := fresh.RunComfyProduction(t.Context(), changedPlan, directory, state); errcode.CodeOf(e) != errcode.IdempotencyConflict || mock.count() != 1 {
+				t.Fatal("changed original node binding accepted", e)
+			}
+			before, err := os.ReadFile(filepath.Join(state, "comfy.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			mock.mu.Lock()
+			statsBefore := mock.stats
+			mock.mu.Unlock()
+			input := filepath.Join(base, "plan.json")
+			if err = client.SaveState(input, plan); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("LANTAI_SESSION_TOKEN", human.Token)
+			var stdout, stderr bytes.Buffer
+			args := []string{"runner", "comfy-status", "--input", input, "--directory", directory, "--state", state, "--server", gateway.URL, "--allow-http"}
+			if code := invokeRunnerCLI(t, args, &stdout, &stderr); code != 0 {
+				t.Fatalf("status CLI %d %s", code, stderr.String())
+			}
+			var read client.ComfyProductionReceipt
+			if err = json.Unmarshal(stdout.Bytes(), &read); err != nil || !read.ReadOnly || read.PromptID != first.PromptID || read.State != second.State || read.BootEvidence != second.BootEvidence {
+				t.Fatal("saved read-only observation", read, err)
+			}
+			mock.mu.Lock()
+			statsAfter := mock.stats
+			mock.mu.Unlock()
+			after, err := os.ReadFile(filepath.Join(state, "comfy.json"))
+			if err != nil || !bytes.Equal(before, after) || mock.count() != 1 || statsBefore != statsAfter || bytes.Contains(stdout.Bytes(), []byte("synthetic-boot")) || bytes.Contains(stdout.Bytes(), []byte(directory)) {
+				t.Fatal("status contacted backend, disclosed raw boot/path or changed state", err)
 			}
 		})
 	}

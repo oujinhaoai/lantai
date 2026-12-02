@@ -21,6 +21,7 @@ import (
 
 	"github.com/oujinhaoai/lantai/internal/catalog"
 	"github.com/oujinhaoai/lantai/internal/contract/canonjson"
+	dc "github.com/oujinhaoai/lantai/internal/contract/device"
 	"github.com/oujinhaoai/lantai/internal/contract/digest"
 	"github.com/oujinhaoai/lantai/internal/contract/errcode"
 	"github.com/oujinhaoai/lantai/internal/contract/ids"
@@ -35,6 +36,7 @@ type ComfyProductionPlan struct {
 	Workflow       string          `json:"workflow"`
 	Endpoint       string          `json:"endpoint"`
 	Version        string          `json:"comfy_version"`
+	NodeID         ids.ID          `json:"node_id,omitempty"`
 	Slug           string          `json:"slug"`
 	Rights         json.RawMessage `json:"rights"`
 	MaxInputBytes  int64           `json:"max_input_bytes"`
@@ -50,6 +52,9 @@ type ComfyProductionReceipt struct {
 	GraphDigest     digest.Digest          `json:"graph_digest"`
 	WorksetDigest   digest.Digest          `json:"workset_digest"`
 	Acknowledged    bool                   `json:"prompt_acknowledged"`
+	NodeID          ids.ID                 `json:"node_id,omitempty"`
+	BootEvidence    string                 `json:"boot_evidence,omitempty"`
+	ReadOnly        bool                   `json:"read_only,omitempty"`
 	ObservedOutputs []string               `json:"observed_outputs,omitempty"`
 	Version         *catalog.VersionResult `json:"version,omitempty"`
 }
@@ -83,6 +88,10 @@ type comfyJournal struct {
 	Workset         WorksetReceipt         `json:"workset"`
 	SaveNode        string                 `json:"save_node"`
 	Acknowledged    bool                   `json:"prompt_acknowledged"`
+	NodeID          ids.ID                 `json:"node_id,omitempty"`
+	DispatchBoot    digest.Digest          `json:"dispatch_boot_digest,omitempty"`
+	BootEvidence    string                 `json:"boot_evidence,omitempty"`
+	BootChanged     bool                   `json:"boot_changed,omitempty"`
 	ObservedOutputs []string               `json:"observed_outputs,omitempty"`
 	ImageSHA        string                 `json:"image_sha256,omitempty"`
 	RecordSHA       string                 `json:"record_sha256,omitempty"`
@@ -90,7 +99,7 @@ type comfyJournal struct {
 }
 
 func (p ComfyProductionPlan) validate() error {
-	if !p.ProjectID.Valid() || p.Version != "0.42.5" || strings.TrimSpace(p.Slug) == "" || len(p.Slug) > 200 ||
+	if !p.ProjectID.Valid() || (p.Version != "0.42.5" && p.Version != "0.47.0") || (p.Version == "0.47.0" && !p.NodeID.Valid()) || (p.NodeID != "" && !p.NodeID.Valid()) || strings.TrimSpace(p.Slug) == "" || len(p.Slug) > 200 ||
 		!json.Valid(p.Rights) || p.MaxInputBytes < 1 || p.MaxInputBytes > 64<<30 ||
 		p.MaxOutputBytes < 1 || p.MaxOutputBytes > MaxJSONBytes || p.Width < 1 || p.Width > 2048 || p.Height < 1 || p.Height > 2048 ||
 		p.WaitMS < 1000 || p.WaitMS > 10*60*1000 || worksetPath(p.Workflow) != nil || !strings.HasPrefix(p.Workflow, "scene/") {
@@ -183,18 +192,94 @@ func (c *localComfy) request(ctx context.Context, method, path string, body any,
 	}
 	return json.Unmarshal(raw, out)
 }
-func (c *localComfy) verifyVersion(ctx context.Context, version string) error {
+
+// verifyRuntimeVersion reads only the bounded version/optional boot evidence.
+// Neither a boot token nor the loopback origin authenticates a physical node.
+func (c *localComfy) verifyRuntimeVersion(ctx context.Context, version string) (digest.Digest, error) {
 	var info struct {
-		System struct {
-			Version string `json:"comfyui_version"`
+		ServerBootID string `json:"server_boot_id"`
+		System       struct {
+			Version      string `json:"comfyui_version"`
+			ServerBootID string `json:"server_boot_id"`
 		} `json:"system"`
 	}
 	if err := c.request(ctx, http.MethodGet, "/system_stats", nil, &info); err != nil {
-		return err
+		return "", err
 	}
 	if info.System.Version != version {
-		return runnerInvalid("ComfyUI version differs from the explicitly selected runtime")
+		return "", runnerInvalid("ComfyUI version differs from the explicitly selected runtime")
 	}
+	boot := info.System.ServerBootID
+	if info.ServerBootID != "" {
+		if boot != "" && boot != info.ServerBootID {
+			return "", runnerInvalid("inconsistent optional boot evidence")
+		}
+		boot = info.ServerBootID
+	}
+	if boot == "" {
+		return "", nil
+	}
+	if len(boot) > 128 || strings.IndexFunc(boot, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' || r == '.' || r == ':')
+	}) >= 0 {
+		return "", runnerInvalid("invalid optional boot evidence")
+	}
+	return digest.Of([]byte(boot)), nil
+}
+
+// Verify the current server-owned active registration and exact selected local
+// workspace. This uses the existing human read permission; it is deliberately
+// not a new worker-session capability or remote endpoint attestation.
+func (c *Client) verifyComfyNode(ctx context.Context, p ComfyProductionPlan, directory string) error {
+	if p.NodeID == "" {
+		return nil
+	}
+	r, err := c.Do(ctx, http.MethodGet, "/api/v1/devices/"+string(p.NodeID), nil, Options{})
+	if err != nil {
+		return err
+	}
+	var d dc.Device
+	if err = r.Decode(&d); err != nil {
+		return err
+	}
+	if d.ID != p.NodeID || d.ProjectID != p.ProjectID || d.State != "active" || d.Revision < 1 || d.WorkspaceBinding != importSHA([]byte(directory)) {
+		return runnerInvalid("active device registration does not bind the selected project and workspace")
+	}
+	return nil
+}
+func (c *Client) comfyRuntime(ctx context.Context, backend *localComfy, p ComfyProductionPlan, directory string) (digest.Digest, error) {
+	if err := c.verifyComfyNode(ctx, p, directory); err != nil {
+		return "", err
+	}
+	boot, err := backend.verifyRuntimeVersion(ctx, p.Version)
+	if p.NodeID == "" {
+		return "", err
+	} // unbound tokens are never adopted
+	return boot, err
+}
+func (j *comfyJournal) assessComfyBoot(boot digest.Digest) error {
+	if j.BootChanged {
+		j.BootEvidence = "changed_boot"
+		return runnerInvalid("runtime boot changed; original attempt requires human reconciliation")
+	}
+	if j.NodeID == "" {
+		j.BootEvidence = "node_unverified"
+		return nil
+	}
+	if j.DispatchBoot == "" {
+		j.BootEvidence = "unknown_boot"
+		return nil
+	}
+	if boot == "" {
+		j.BootEvidence = "unknown_boot"
+		return runnerInvalid("original runtime boot cannot be observed")
+	}
+	if boot != j.DispatchBoot {
+		j.BootChanged = true
+		j.BootEvidence = "changed_boot"
+		return runnerInvalid("runtime boot changed; original attempt requires human reconciliation")
+	}
+	j.BootEvidence = "same_boot"
 	return nil
 }
 
@@ -217,7 +302,7 @@ func validComfyUUID(s string) bool {
 
 func (j *comfyJournal) receipt() ComfyProductionReceipt {
 	return ComfyProductionReceipt{State: j.Phase, PromptID: j.PromptID, GraphDigest: j.GraphDigest, WorksetDigest: j.Workset.InputDigest,
-		Acknowledged: j.Acknowledged, ObservedOutputs: j.ObservedOutputs, Version: j.Version}
+		Acknowledged: j.Acknowledged, NodeID: j.NodeID, BootEvidence: j.BootEvidence, ObservedOutputs: j.ObservedOutputs, Version: j.Version}
 }
 
 func productionModelRoots() map[string]string {
@@ -537,6 +622,13 @@ func (j *comfyJournal) capture(ctx context.Context, p ComfyProductionPlan, h *co
 		"workflow": p.Workflow, "workflow_sha256": j.WorkflowSHA256, "submitted_graph": j.Graph, "graph_digest": j.GraphDigest, "input_digest": j.Workset.InputDigest, "fixed_inputs": j.Workset.Entries,
 		"output":       map[string]any{"filename": f.Filename, "sha256": j.ImageSHA, "size": len(raw), "width": cfg.Width, "height": cfg.Height},
 		"technical_qa": "png_decode_dimensions_pass", "human_review": "not_performed"}
+	if j.NodeID != "" {
+		record["node_id"] = j.NodeID
+		record["boot_evidence"] = j.BootEvidence
+		if j.DispatchBoot != "" {
+			record["dispatch_boot_digest"] = j.DispatchBoot
+		}
+	}
 	// Do not write private deployment origins to the archived run record.
 
 	evidence, err := json.Marshal(record)
@@ -551,6 +643,96 @@ func (j *comfyJournal) capture(ctx context.Context, p ComfyProductionPlan, h *co
 }
 
 // RunComfyProduction performs an explicit single render and idempotent archive.
+func (c *Client) validateComfyJournal(p ComfyProductionPlan, directory string, planHash digest.Digest, j *comfyJournal) error {
+	switch j.Phase {
+	case "prepare", "dispatched", "unresolved", "running", "archive", "archived", "render_failed":
+	default:
+		return runnerInvalid("invalid saved render phase")
+	}
+	if j.BootChanged && (j.DispatchBoot == "" || j.Phase != "unresolved" || j.BootEvidence != "changed_boot") {
+		return runnerInvalid("invalid saved boot discontinuity")
+	}
+	if j.Schema != "lantai.client-comfy-production/v1" || j.Origin != c.Origin() || j.Workspace != directory || j.PlanDigest != planHash || j.NodeID != p.NodeID || (j.DispatchBoot != "" && (!j.DispatchBoot.Valid() || j.NodeID == "")) {
+		return errcode.New(errcode.IdempotencyConflict, "original ComfyUI plan, workspace and state required")
+	}
+	if !validComfyUUID(j.PromptID) {
+		return runnerInvalid("invalid saved render attempt UUID")
+	}
+	for _, name := range j.ObservedOutputs {
+		if filepath.Base(name) != name || !strings.HasPrefix(name, "lantai-"+j.PromptID+"_") || worksetPath("output/"+name) != nil {
+			return runnerInvalid("invalid saved observed output name")
+		}
+	}
+
+	if j.Phase != "prepare" {
+		graph, e := canonjson.Canonicalize(j.Graph)
+		input, e2 := canonjson.CanonicalizeValue(p.Workset)
+		if e != nil || e2 != nil || digest.Of(graph) != j.GraphDigest || digest.Of(input) != j.Workset.InputDigest || j.Workset.Origin != c.Origin() || j.SaveNode == "" {
+			return runnerInvalid("saved render attempt graph or workset binding invalid")
+		}
+		if _, _, _, e = comfyReceiptInventory(j.Workset); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+
+// InspectComfyProduction reads the original private attempt and rechecks the
+// caller's access to its fixed inputs. It does not contact ComfyUI, dispatch,
+// write state, or treat an old observation as a live node status.
+func (c *Client) InspectComfyProduction(ctx context.Context, p ComfyProductionPlan, directory, stateDirectory string) (ComfyProductionReceipt, error) {
+	var zero ComfyProductionReceipt
+	if err := p.validate(); err != nil {
+		return zero, err
+	}
+	if directory == "" || stateDirectory == "" {
+		return zero, runnerInvalid("original runtime and state required")
+	}
+	if _, err := newLocalComfy(p.Endpoint); err != nil {
+		return zero, err
+	}
+	directory, err := importAbsolute(directory)
+	if err != nil {
+		return zero, err
+	}
+	stateDirectory, err = importAbsolute(stateDirectory)
+	if err != nil {
+		return zero, err
+	}
+	if err = importDisjoint(directory, stateDirectory); err != nil {
+		return zero, err
+	}
+	if err = importNoLinks(stateDirectory, false); err != nil {
+		return zero, err
+	}
+	st, err := os.Lstat(stateDirectory)
+	if err != nil {
+		return zero, err
+	}
+	if !st.IsDir() || checkPrivate(stateDirectory, st) != nil {
+		return zero, runnerInvalid("existing private state directory required")
+	}
+	var j comfyJournal
+	if err = LoadState(filepath.Join(stateDirectory, "comfy.json"), &j); err != nil {
+		return zero, err
+	}
+	raw, err := canonjson.CanonicalizeValue(p)
+	if err != nil {
+		return zero, err
+	}
+	if err = c.validateComfyJournal(p, directory, digest.Of(raw), &j); err != nil {
+		return zero, err
+	}
+	// Inspect existing server-owned fixed versions, not local credentials or a
+	// backend. The original attempt remains readable after a node is revoked.
+	if _, err = c.inspectWorkset(ctx, p.Workset, 100, p.MaxInputBytes); err != nil {
+		return zero, err
+	}
+	out := j.receipt()
+	out.ReadOnly = true
+	return out, nil
+}
+
 // A second call to the same journal can only observe a dispatched render; it
 // never sends POST /prompt again, even after the runtime loses all history.
 func (c *Client) RunComfyProduction(ctx context.Context, p ComfyProductionPlan, directory, stateDirectory string) (ComfyProductionReceipt, error) {
@@ -597,7 +779,7 @@ func (c *Client) RunComfyProduction(ctx context.Context, p ComfyProductionPlan, 
 		if err = runnerRequireUnusedStateFiles(stateDirectory, "rendered.png", "run.json", "archive-push.json"); err != nil {
 			return empty, err
 		}
-		j = comfyJournal{Schema: "lantai.client-comfy-production/v1", Origin: c.Origin(), Workspace: directory, PlanDigest: planHash, Phase: "prepare"}
+		j = comfyJournal{Schema: "lantai.client-comfy-production/v1", Origin: c.Origin(), Workspace: directory, PlanDigest: planHash, Phase: "prepare", NodeID: p.NodeID}
 		j.PromptID, err = comfyUUID()
 		if err != nil {
 			return empty, err
@@ -608,24 +790,11 @@ func (c *Client) RunComfyProduction(ctx context.Context, p ComfyProductionPlan, 
 	} else if err != nil {
 		return empty, err
 	}
-	if j.Schema != "lantai.client-comfy-production/v1" || j.Origin != c.Origin() || j.Workspace != directory || j.PlanDigest != planHash {
-		return empty, errcode.New(errcode.IdempotencyConflict, "original ComfyUI plan, workspace and state required")
-	}
-	if !validComfyUUID(j.PromptID) {
-		return empty, runnerInvalid("invalid saved render attempt UUID")
-	}
-	if j.Phase != "prepare" {
-		graph, e := canonjson.Canonicalize(j.Graph)
-		input, e2 := canonjson.CanonicalizeValue(p.Workset)
-		if e != nil || e2 != nil || digest.Of(graph) != j.GraphDigest || digest.Of(input) != j.Workset.InputDigest || j.Workset.Origin != c.Origin() || j.SaveNode == "" {
-			return j.receipt(), runnerInvalid("saved render attempt graph or workset binding invalid")
-		}
-		if _, _, _, e = comfyReceiptInventory(j.Workset); e != nil {
-			return j.receipt(), e
-		}
+	if err = c.validateComfyJournal(p, directory, planHash, &j); err != nil {
+		return j.receipt(), err
 	}
 	if j.Phase == "prepare" {
-		if err = backend.verifyVersion(ctx, p.Version); err != nil {
+		if _, err = c.comfyRuntime(ctx, backend, p, directory); err != nil {
 			return j.receipt(), err
 		}
 		fixed, e := c.inspectWorkset(ctx, p.Workset, 100, p.MaxInputBytes)
@@ -648,6 +817,14 @@ func (c *Client) RunComfyProduction(ctx context.Context, p ComfyProductionPlan, 
 		if len(j.outputNames(directory)) != 0 {
 			return j.receipt(), runnerInvalid("attempt output already exists before dispatch")
 		}
+		// Bind the optional observation to the original attempt before its only POST.
+		j.DispatchBoot, err = c.comfyRuntime(ctx, backend, p, directory)
+		if err != nil {
+			return j.receipt(), err
+		}
+		if err = j.assessComfyBoot(j.DispatchBoot); err != nil {
+			return j.receipt(), err
+		}
 		j.Phase = "dispatched"
 		if err = SaveState(statePath, j); err != nil {
 			return j.receipt(), err
@@ -663,13 +840,30 @@ func (c *Client) RunComfyProduction(ctx context.Context, p ComfyProductionPlan, 
 		}
 	}
 	if j.Phase == "dispatched" || j.Phase == "unresolved" || j.Phase == "running" {
-		if err = backend.verifyVersion(ctx, p.Version); err != nil {
-			return j.receipt(), err
-		}
 		poll, cancel := context.WithTimeout(ctx, time.Duration(p.WaitMS)*time.Millisecond)
 		defer cancel()
 		for {
-			observed, h, e := j.observe(poll, backend)
+			boot, e := c.comfyRuntime(poll, backend, p, directory)
+			if e == nil {
+				e = j.assessComfyBoot(boot)
+			} else if !j.BootChanged {
+				j.BootEvidence = "node_or_runtime_unobserved"
+			}
+			observed, h := "unresolved", (*comfyHistory)(nil)
+			if e == nil {
+				observed, h, e = j.observe(poll, backend)
+				if e == nil {
+					after, checkErr := c.comfyRuntime(poll, backend, p, directory)
+					if checkErr == nil {
+						checkErr = j.assessComfyBoot(after)
+					} else if !j.BootChanged {
+						j.BootEvidence = "node_or_runtime_unobserved"
+					}
+					if checkErr != nil {
+						observed, h, e = "unresolved", nil, checkErr
+					}
+				}
+			}
 			j.Phase = observed
 			j.ObservedOutputs = j.outputNames(directory)
 			if observed == "rendered" && e == nil {

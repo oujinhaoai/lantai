@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -57,6 +58,34 @@ func TestLocalBackupRestoreCommandLifecycle(t *testing.T) {
 	}
 	if code, _, _ = runCLI(t, "backup-evaluate", "-baseline", archive, "-candidate", archive); code == exitOK {
 		t.Fatal("same backup evaluated as two points")
+	}
+	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
+		root, e := filepath.EvalSymlinks(t.TempDir())
+		if e != nil {
+			t.Fatal(e)
+		}
+		original, e := filepath.EvalSymlinks(operations.RecoveryPackagePath(archive))
+		if e != nil {
+			t.Fatal(e)
+		}
+		if e = os.Chmod(root, 0700); e != nil {
+			t.Fatal(e)
+		}
+		store := filepath.Join(root, "store")
+		code, out, stderr = runCLI(t, "backup-store", "import", "-store", store, "-package", original)
+		var imported operations.BackupStoreReceipt
+		if code != exitOK || json.Unmarshal([]byte(out), &imported) != nil || imported.State != "complete" {
+			t.Fatalf("import CLI: %d %s", code, stderr)
+		}
+		file := filepath.Join(root, "independent.lantai")
+		code, out, stderr = runCLI(t, "backup-store", "export", "-store", store, "-backup-id", string(imported.BackupID), "-package", file)
+		var exported operations.BackupStoreReceipt
+		if code != exitOK || json.Unmarshal([]byte(out), &exported) != nil || exported.State != "exported" || exported.PackageSHA != imported.PackageSHA {
+			t.Fatalf("export CLI: %d %s", code, stderr)
+		}
+		if code, _, stderr = runCLI(t, "restore", "-home", filepath.Join(root, "export-restored"), "-backup", file); code != exitOK {
+			t.Fatalf("export restore CLI: %d %s", code, stderr)
+		}
 	}
 	target := filepath.Join(t.TempDir(), "restored")
 	if code, _, stderr = runCLI(t, "restore", "-home", target, "-backup", archive, "-key-dir", filepath.Join(home, "secrets")); code != exitOK {

@@ -204,6 +204,51 @@ func runBackupEvaluate(ctx context.Context, args []string, stdout, stderr io.Wri
 	}
 	return exitOK
 }
+func runBackupStore(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
+		fmt.Fprintln(stdout, "usage: lantai backup-store import -store <private-dir> -package <complete.lantai> | export -store <private-dir> -backup-id <id> -package <new.lantai>")
+		if len(args) == 0 {
+			return exitUsage
+		}
+		return exitOK
+	}
+	action := args[0]
+	if action != "import" && action != "export" {
+		return exitUsage
+	}
+	fs := flag.NewFlagSet("backup-store "+action, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	dir := fs.String("store", "", "明确选中的专用本机私有备份根")
+	pkg := fs.String("package", "", "独立完整恢复包路径")
+	var id *string
+	if action == "export" {
+		id = fs.String("backup-id", "", "已完成原备份 ID")
+	}
+	if err := fs.Parse(args[1:]); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return exitOK
+		}
+		return exitUsage
+	}
+	if *dir == "" || *pkg == "" || fs.NArg() != 0 || (id != nil && *id == "") {
+		return exitUsage
+	}
+	var result operations.BackupStoreReceipt
+	var err error
+	if action == "import" {
+		result, err = operations.ImportBackupStore(ctx, *dir, *pkg)
+	} else {
+		result, err = operations.ExportBackupStore(ctx, *dir, ids.ID(*id), *pkg)
+	}
+	if err != nil {
+		return reportStartup(stderr, "backup-store "+action, err)
+	}
+	if outputJSON(stdout, result) != nil {
+		return exitInternal
+	}
+	return exitOK
+}
+
 func runRestore(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("restore", flag.ContinueOnError)
 	fs.SetOutput(stderr)
