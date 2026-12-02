@@ -111,11 +111,11 @@ func BackupBeforeUpgrade(ctx context.Context, inst *operations.Instance, opts op
 func writeCompleteBackup(ctx context.Context, inst *operations.Instance, m operations.BackupManifest, keyID ids.ID, writeKey func(io.Writer) error, check func(context.Context) error) (operations.RecoveryPackageInfo, error) {
 	destination, err := inst.BackupDestination(ctx, m.BackupID)
 	if err != nil {
-		return operations.RecoveryPackageInfo{}, err
+		return operations.RecoveryPackageInfo{}, operations.RecoveryPackagePrepareError(err)
 	}
 	destination, err = filepath.EvalSymlinks(destination)
 	if err != nil {
-		return operations.RecoveryPackageInfo{}, err
+		return operations.RecoveryPackageInfo{}, operations.RecoveryPackagePrepareError(err)
 	}
 	return operations.WriteRecoveryPackage(ctx, destination, operations.RecoveryPackagePath(destination), keyID, writeKey, check)
 }

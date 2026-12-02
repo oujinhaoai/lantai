@@ -82,3 +82,17 @@ go test ./tests/integration -run '^TestSelectedTextProductionRunner$' -count=1
 默认测试使用合成 executor；显式设置上述两个变量才验证真实 Hermes SDK 协议和命令入口。
 可额外指定 `LANTAI_RUNNER_BINARY` 为当前候选实际构建的 lantai，以子进程执行 CLI。
 两类证据均不代替真实推理、目标部署或泛化的 M3 自动后端门禁。
+
+## 只读任务协调与恢复对账首切片
+
+```sh
+lantai runner queue --server https://gateway.example --session-file session.json --project PROJECT_ID --limit 20
+lantai runner status --server https://gateway.example --session-file session.json --state private-state-directory
+lantai runner nodes --server https://gateway.example --session-file operator-session.json --project PROJECT_ID --limit 20
+```
+
+`queue` 仅单项目、每页 1–20，沿原 Task 列表及当前逐任务视图返回固定任务 ID/修订、类型/优先级、Task/Seat/Attempt、到期和未决观测。`manual_selection_candidate` 只说明当前读取形状适合显式单文稿入口，绝非实际可领取许可或已排队执行；依赖、角色、fence、预算等仍由核心接受时复验。`await_human_review` 明确区分提交和审定；未决或取消需原对账，不自动派发。列表 cursor 继续原服务分页，不保证跨请求事务快照。
+
+`status` 只读已有专用私有 `runner.json` 与精确 Task/TaskRun 当前权限视图，输出 phase、pending 布尔、原/current Attempt、服务端观测的模型调用/时间/产物及预算、检查点与未决状态，不返回 brief/文稿、请求键/请求体、会话、凭据或本机绝对路径。服务端未找到计划内 Run 时仍标 unobserved，不推断“从未执行”；dispatched/原键 pending/未决均要求对账，不重派，checkpointed 需按原计划核对剩余预算。只读视图不会创建状态、获得租约、批准人审、执行恢复或触发模型。
+
+`nodes` 沿原项目人类设备管理 session 读取本人已授权的登记状态/修订、到期和上次观察；不返回 workspace binding，不主动探测或通信设备。active 仅登记状态，`live_probe=false`，不能当在线/GPU/环境就绪；Agent 或异项目不扩大权限。托管队列、自动领取和远程执行、可靠常驻节点心跳与精确成本计量仍未启用。真实设备需其既有批准流程和独立验收。

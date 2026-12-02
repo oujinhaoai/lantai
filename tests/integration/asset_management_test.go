@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/oujinhaoai/lantai/internal/application"
+	"github.com/oujinhaoai/lantai/internal/cli"
 	"github.com/oujinhaoai/lantai/internal/client"
 	"github.com/oujinhaoai/lantai/internal/contract/errcode"
 	"github.com/oujinhaoai/lantai/internal/identity"
@@ -151,8 +152,19 @@ func TestAssetManagementProfileFindAndWorkset(t *testing.T) {
 	}
 	ws := client.WorksetInput{Schema: client.WorksetSchema, Entries: []client.WorksetEntry{{AssetID: v1.AssetID, VersionID: v1.VersionID, Destination: "model"}}, Entrypoints: []string{"model/README.md"}, Dependencies: []client.WorksetDependency{{From: "model/README.md", Requires: []string{"model/textures/material.txt"}}}}
 	target := filepath.Join(work, "working-copy")
-	if _, err = c.PullWorkset(t.Context(), ws, target, "archive_review"); err != nil {
+	receipt, err := c.PullWorkset(t.Context(), ws, target, "archive_review")
+	if err != nil {
 		t.Fatal(err)
+	}
+	audit, err := client.AuditLocalWorkset(t.Context(), receipt, target)
+	if err != nil || !audit.Complete || audit.VerifiedCount != 2 || audit.CurrentRemoteAuthorized || audit.NativeContinuationVerified || audit.SourceRetirementAuthorized {
+		t.Fatalf("local audit: %+v %v", audit, err)
+	}
+	receiptFile := filepath.Join(work, "audit-receipt.json")
+	writeJSON(t, receiptFile, receipt)
+	var stdout, stderr bytes.Buffer
+	if code := cli.Run(t.Context(), []string{"asset", "workset", "audit", "--input", receiptFile, "--directory", target}, &stdout, &stderr); code != 0 || !bytes.Contains(stdout.Bytes(), []byte(`"complete": true`)) {
+		t.Fatalf("audit CLI %d %s", code, stderr.String())
 	}
 	if _, err = c.PullWorkset(t.Context(), ws, target, "archive_review"); err != nil {
 		t.Fatal(err)
@@ -164,6 +176,15 @@ func TestAssetManagementProfileFindAndWorkset(t *testing.T) {
 	// A different local file is never overwritten to make a retry look successful.
 	if err = os.WriteFile(filepath.Join(target, "model", "textures", "material.txt"), []byte("local edit"), 0600); err != nil {
 		t.Fatal(err)
+	}
+	audit, err = client.AuditLocalWorkset(t.Context(), receipt, target)
+	if err != nil || audit.Complete || audit.ChangedCount != 1 || len(audit.Dependencies) != 1 || audit.Dependencies[0].State != "required_changed" {
+		t.Fatalf("changed workset audit: %+v %v", audit, err)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := cli.Run(t.Context(), []string{"asset", "workset", "audit", "--input", receiptFile, "--directory", target}, &stdout, &stderr); code == 0 || !bytes.Contains(stdout.Bytes(), []byte(`"complete": false`)) {
+		t.Fatalf("incomplete audit exit=%d: %s", code, stderr.String())
 	}
 	if _, err = c.PullWorkset(t.Context(), ws, target, "archive_review"); err == nil {
 		t.Fatal("conflicting local edit was accepted")

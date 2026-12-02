@@ -9,6 +9,7 @@
 <main id="content" tabindex="-1"><div class="page-meta"><span class="eyebrow">任务 09</span><span>文档核对 · 2026-10-21</span></div>
 <article><h1 id="备份与恢复">备份与恢复</h1>
 <p>目标：在获准窗口通过网页生成并核验完整保护点，分别记录备份和独立恢复。完整包具有敏感恢复能力，必须私密保管；不要把包本体、私钥、恢复材料或临时下载授权放进公开验收记录。普通成员与 Agent 没有整馆备份权限。</p><details class="toc"><summary>本页目录</summary><ul><li><a href="#网页备份前提">网页备份前提</a></li><li><a href="#立即备份与实际下载">立即备份与实际下载</a></li><li><a href="#计划取消与续传">计划、取消与续传</a></li><li><a href="#独立恢复的人工验收">独立恢复的人工验收</a></li><li><a href="#恢复验收的边界">恢复验收的边界</a></li><li><a href="#记录与停止条件">记录与停止条件</a></li></ul></details>
+<p>如果快照已完成而最终完整包不存在，管理员查看脱敏阶段/原因，并可在获准本机针对该独立快照执行 <code>lantai backup-package-status -snapshot &lt;selected-complete-snapshot-directory&gt;</code>。原任务续传只可采用唯一已核验、精确匹配原捕获点和当前恢复材料的临时包，不自动删除未知临时文件或降低安全校验。此状态不证明具体现实设备的故障根因或恢复成功。详见<a href="https://github.com/oujinhaoai/lantai/blob/candidate/r11-web-help-20261021/docs/recovery-package.md">恢复包诊断</a>。</p>
 <p>当前仍每次生成完整独立恢复包。设备管理员如需规划后续增量优化，可在获准的本机对两份已验证完整包使用 <code>lantai backup-evaluate -baseline &lt;earlier-complete.lantai&gt; -candidate &lt;later-complete.lantai&gt;</code>，仅估算相同不可变原件可复用字节；不改变原包、不会更新计划或删除文件，不证明增量恢复已实现。完整备份和独立恢复仍按以下流程。</p>
 <h2 id="网页备份前提">网页备份前提</h2>
 <p>本人以管理员账户登录，明确勾选“管理员登录（含备份管理权限）”。设备管理员已经为原 core 配置受保护的外部备份目录、目录身份与权限；普通用户不需要编辑 Compose 或运行容器命令。目录不可用时先联系设备管理员，不改服务卷或创建替代实例。</p>

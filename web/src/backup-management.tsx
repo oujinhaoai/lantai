@@ -151,7 +151,42 @@ const errorNames: Record<string, string> = {
     "暂时无法核验计划授权。core 将再次检查，通过前不会执行计划。",
   backup_start_failed: "计划未能启动备份。请检查目录与 core 日志。",
 };
+const packageStages: Record<string, string> = {
+  snapshot_verify: "快照核验",
+  prepare: "准备目标",
+  key_material: "恢复材料核验",
+  inventory: "清单核验",
+  capacity: "空间预检",
+  reconcile: "检查原包与保留临时包",
+  temporary_create: "建立临时包",
+  write: "写入临时包",
+  file_sync: "临时包刷盘",
+  temporary_verify: "临时包回读核验",
+  publish: "原子发布",
+  directory_sync: "目录刷盘",
+  final_verify: "最终包回读核验",
+};
+const packageReasons: Record<string, string> = {
+  insufficient_space: "空间或配额不足",
+  permission_denied: "文件权限拒绝",
+  operation_unsupported: "目标文件系统未支持所需操作",
+  storage_unavailable: "存储或 I/O 不可用",
+  target_exists: "目标已存在",
+  missing: "文件缺失",
+  ambiguous_temporary: "多个临时包均匹配，无法自动判断",
+  too_many_temporaries: "保留临时包数量超过检查上限",
+  failed: "检查失败（原因未确认）",
+};
 function errorText(code?: string) {
+  if (code?.startsWith("backup_package_stage_")) {
+    const stage = Object.keys(packageStages).find((k) =>
+      code.startsWith(`backup_package_stage_${k}_`),
+    );
+    if (stage) {
+      const reason = code.slice(`backup_package_stage_${stage}_`.length);
+      return `完整包${packageStages[stage]}失败：${packageReasons[reason] || reason}。原快照与未知临时文件不会自动删除；检查后按同一任务续传。`;
+    }
+  }
   return code
     ? errorNames[code] || `备份未能完成（${code}）。`
     : "暂无错误详情。";

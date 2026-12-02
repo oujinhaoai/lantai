@@ -20,6 +20,7 @@ import (
 	"github.com/oujinhaoai/lantai/internal/client"
 	"github.com/oujinhaoai/lantai/internal/contract/digest"
 	"github.com/oujinhaoai/lantai/internal/contract/execution"
+	"github.com/oujinhaoai/lantai/internal/contract/ids"
 	tc "github.com/oujinhaoai/lantai/internal/contract/tasks"
 	"github.com/oujinhaoai/lantai/internal/identity"
 	"github.com/oujinhaoai/lantai/internal/operations"
@@ -90,6 +91,16 @@ func TestSelectedTextProductionRunner(t *testing.T) {
 	if err = resp.Decode(&created); err != nil {
 		t.Fatal(err)
 	}
+	queue, err := c.RunnerQueue(t.Context(), e.project.ProjectID, "", 20)
+	if err != nil || len(queue.Items) != 1 || queue.Items[0].TaskID != created.TaskID || queue.Items[0].Selection != "manual_selection_candidate" || !queue.ReadOnly {
+		t.Fatalf("queue candidate: %+v %v", queue, err)
+	}
+	if _, err := c.RunnerQueue(t.Context(), ids.New(), "", 20); err == nil {
+		t.Fatal("foreign project queue disclosed")
+	}
+	if _, err := c.RunnerNodes(t.Context(), e.project.ProjectID, "", 20); err == nil {
+		t.Fatal("Agent gained device management read")
+	}
 	rights, _ := json.Marshal(rightsOwned())
 	plan := client.TextProductionPlan{ProjectID: e.project.ProjectID, TaskID: created.TaskID, TaskRevision: created.Revision, Slug: "runner-draft", Brief: "A quiet synthetic landscape.", Rights: rights, BackendDigest: digest.Of([]byte("synthetic executor v1")), WallTimeMS: 30000, MaxBytes: 4096, MaxCalls: 1}
 	state := filepath.Join(t.TempDir(), "runner")
@@ -120,6 +131,33 @@ func TestSelectedTextProductionRunner(t *testing.T) {
 	}
 	if err = resp.Decode(&task); err != nil || task.Task.State != "submitted" {
 		t.Fatalf("submission must not imply approval: %#v %v", task, err)
+	}
+	journalPath := filepath.Join(state, "runner.json")
+	journalBefore, err := os.ReadFile(journalPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, err := c.InspectTextRunner(t.Context(), state)
+	if err != nil || status.Guidance != "await_human_review" || status.RunState != "execution_succeeded" || status.ServerUsage == nil || status.ServerUsage.ModelCalls != 1 || status.TaskState != "submitted" || !status.ReadOnly {
+		t.Fatalf("status: %+v %v", status, err)
+	}
+	queue, err = c.RunnerQueue(t.Context(), e.project.ProjectID, "", 1)
+	if err != nil || len(queue.Items) != 1 || queue.Items[0].Selection != "await_human_review" || queue.Complete || queue.NextCursor != created.TaskID {
+		t.Fatalf("queue after submit: %+v %v", queue, err)
+	}
+	origin := "http://" + servers.Addresses.API
+	sessionFile := filepath.Join(t.TempDir(), "session.json")
+	writeJSON(t, sessionFile, map[string]string{"schema": "lantai.client-session/v1", "origin": origin, "token": session.Token})
+	for _, args := range [][]string{{"runner", "queue", "--project", string(e.project.ProjectID)}, {"runner", "status", "--state", state}} {
+		var stdout, stderr bytes.Buffer
+		args = append(args, "--server", origin, "--allow-http", "--session-file", sessionFile)
+		if code := cli.Run(t.Context(), args, &stdout, &stderr); code != 0 || !bytes.Contains(stdout.Bytes(), []byte(created.TaskID)) || bytes.Contains(stdout.Bytes(), []byte(plan.Brief)) || bytes.Contains(stdout.Bytes(), []byte(session.Token)) {
+			t.Fatalf("runner CLI %d %s", code, stderr.String())
+		}
+	}
+	journalAfter, err := os.ReadFile(journalPath)
+	if err != nil || !bytes.Equal(journalBefore, journalAfter) || backend.calls != 1 {
+		t.Fatal("inspection mutated runner journal or dispatched")
 	}
 	for _, tc := range []struct {
 		name      string
@@ -152,6 +190,16 @@ func TestSelectedTextProductionRunner(t *testing.T) {
 			}
 			if err == nil || backend.calls != 1 {
 				t.Fatalf("expected interrupted run: %#v %v", first, err)
+			}
+			observed, err := c.InspectTextRunner(t.Context(), state)
+			if err != nil || observed.ServerUsage == nil || observed.ServerUsage.ModelCalls != 1 {
+				t.Fatalf("interrupted status: %+v %v", observed, err)
+			}
+			if tc.uncertain && observed.Guidance != "reconciliation_required_no_automatic_redispatch" {
+				t.Fatalf("uncertain state hidden: %+v", observed)
+			}
+			if !tc.uncertain && observed.Guidance != "operator_review_original_checkpoint_and_budget" {
+				t.Fatalf("checkpoint state hidden: %+v", observed)
 			}
 			next, err := c.RunTextProduction(t.Context(), local, state, backend)
 			if tc.uncertain {

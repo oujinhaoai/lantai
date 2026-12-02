@@ -488,10 +488,6 @@ func (b *BackupControl) execute(ctx context.Context, j BackupJob, req BackupRequ
 		failureCode = availabilityCode(err)
 		return
 	}
-	if err = b.checkCapacity(c); err != nil {
-		failureCode = "capacity_check_failed"
-		return
-	}
 	target := filepath.Join(b.root, string(j.ID))
 	if st, e := os.Lstat(target); e == nil {
 		resolved, e := filepath.EvalSymlinks(target)
@@ -514,6 +510,23 @@ func (b *BackupControl) execute(ctx context.Context, j BackupJob, req BackupRequ
 			}
 		} else {
 			j.BackupID = resolved
+		}
+	}
+	// A completed, source-bound capture needs no second snapshot allocation.
+	// All actual snapshot/package verification and the destination reserve
+	// remain in the worker; only a new/copying capture needs the 3x estimate.
+	completeCapture := false
+	if req.Resume != "" && j.BackupID != "" {
+		completeCapture, err = b.app.Instance.BackupSnapshotComplete(c, j.BackupID, target)
+		if err != nil {
+			failureCode = "resume_point_invalid"
+			return
+		}
+	}
+	if !completeCapture {
+		if err = b.checkCapacity(c); err != nil {
+			failureCode = "capacity_check_failed"
+			return
 		}
 	}
 	b.mu.Lock()
@@ -548,10 +561,12 @@ func (b *BackupControl) execute(ctx context.Context, j BackupJob, req BackupRequ
 			}
 		}
 	}
+	var build *operations.RecoveryPackageBuildError
 	if errors.As(err, &access) {
 		failureCode = access.Reason
-	}
-	if errors.Is(err, fs.ErrPermission) {
+	} else if errors.As(err, &build) {
+		failureCode = build.Error()
+	} else if errors.Is(err, fs.ErrPermission) {
 		failureCode = "destination_permission_denied"
 	}
 }

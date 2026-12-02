@@ -6,9 +6,27 @@ import (
 
 	"github.com/oujinhaoai/lantai/internal/client"
 	"github.com/oujinhaoai/lantai/internal/contract/canonjson"
+	"github.com/oujinhaoai/lantai/internal/contract/ids"
 )
 
 func textRunnerCommand(ctx context.Context, c *client.Client, action string, o options) (client.Response, error) {
+	if action == "queue" || action == "nodes" || action == "status" {
+		var result any
+		var err error
+		switch action {
+		case "queue":
+			result, err = c.RunnerQueue(ctx, ids.ID(o.project), ids.ID(o.cursor), o.limit)
+		case "nodes":
+			result, err = c.RunnerNodes(ctx, ids.ID(o.project), ids.ID(o.cursor), o.limit)
+		case "status":
+			result, err = c.InspectTextRunner(ctx, o.state)
+		}
+		if err != nil {
+			return client.Response{}, err
+		}
+		body, err := json.Marshal(result)
+		return client.Response{Status: 200, Body: body}, err
+	}
 	if action == "comfy" {
 		if o.input == "" || o.state == "" || o.directory == "" {
 			return client.Response{}, usage("runner comfy requires --input, --directory and --state")

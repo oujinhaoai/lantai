@@ -191,10 +191,7 @@ func (c *Client) RunTextProduction(ctx context.Context, p TextProductionPlan, st
 			return receipt, e
 		}
 		if v.Task.ID != p.TaskID || v.Task.ProjectID != p.ProjectID || v.Task.Revision != p.TaskRevision ||
-			v.Task.Type != "produce" || v.Task.State != "todo" || v.Seat.State != "open" ||
-			len(v.Task.Input.Refs) != 0 || len(v.Meta.Checkouts) != 0 ||
-			len(v.Task.ExpectedOutputs) != 1 || v.Task.ExpectedOutputs[0].Slug != p.Slug ||
-			v.Task.ExpectedOutputs[0].AssetType != "doc" || v.Task.ExpectedOutputs[0].CandidateCount != 1 {
+			!textTaskShape(v) || v.Task.State != "todo" || v.Seat.State != "open" || v.Task.ExpectedOutputs[0].Slug != p.Slug {
 			return receipt, runnerInvalid("selected task is not an open single-document production task with fixed revision")
 		}
 		j = textRunnerJournal{Schema: "lantai.client-text-runner/v1", Origin: c.Origin(), PlanDigest: planHash, Phase: "claim",

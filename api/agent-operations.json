@@ -892,6 +892,17 @@
       "classification": "cli_mcp"
     },
     {
+      "id": "importAudit",
+      "cli": [
+        "asset import audit"
+      ],
+      "mcp": [
+        "import_audit"
+      ],
+      "skill": [],
+      "classification": "cli_mcp"
+    },
+    {
       "id": "importPlan",
       "cli": [
         "asset import plan"
@@ -1861,6 +1872,36 @@
       "reason": "Explicit opt-in fixed workset and local isolated ComfyUI adapter; coordinates existing resource APIs and keeps render reconciliation separate from archive idempotency."
     },
     {
+      "id": "runnerNodes",
+      "cli": [
+        "runner nodes"
+      ],
+      "mcp": [],
+      "skill": [],
+      "classification": "human_only",
+      "reason": "Read-only composition of existing project-scoped human device management authority; registration observations are not a live device probe or execution permission."
+    },
+    {
+      "id": "runnerQueue",
+      "cli": [
+        "runner queue"
+      ],
+      "mcp": [],
+      "skill": [],
+      "classification": "cli_only",
+      "reason": "Bounded read-only client composition of existing authorized project Task and Seat views; no automatic claim, execution or approval."
+    },
+    {
+      "id": "runnerStatus",
+      "cli": [
+        "runner status"
+      ],
+      "mcp": [],
+      "skill": [],
+      "classification": "cli_only",
+      "reason": "Requires an explicitly selected private local text-runner journal and exact authorized server Task/Run views; no remote mutation or automatic reconciliation."
+    },
+    {
       "id": "runnerText",
       "cli": [
         "runner text"
@@ -1967,6 +2008,17 @@
       ],
       "mcp": [
         "whoami"
+      ],
+      "skill": [],
+      "classification": "cli_mcp"
+    },
+    {
+      "id": "worksetAudit",
+      "cli": [
+        "asset workset audit"
+      ],
+      "mcp": [
+        "workset_audit"
       ],
       "skill": [],
       "classification": "cli_mcp"

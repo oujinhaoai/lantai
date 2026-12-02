@@ -516,6 +516,14 @@ test("BM-UI-03: every configured directory and disk failure stays actionable wit
   for (const [code, text] of [
     ["timeout", "任务超时"],
     ["backup_failed", "备份或验证失败"],
+    [
+      "backup_package_stage_publish_operation_unsupported",
+      "完整包原子发布失败：目标文件系统未支持所需操作",
+    ],
+    [
+      "backup_package_stage_capacity_insufficient_space",
+      "完整包空间预检失败：空间或配额不足",
+    ],
     ["journal_write_failed", "任务记录写入失败"],
     ["process_interrupted", "core 在任务完成前停止"],
     ["capacity_check_failed", "备份空间检查失败"],

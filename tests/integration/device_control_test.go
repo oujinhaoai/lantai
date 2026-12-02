@@ -109,6 +109,16 @@ func TestDeviceControlAuthorizationFencesRestartAndRevocation(t *testing.T) {
 	if len(listed.Items) != 1 || listed.Items[0].ID != device.ID {
 		t.Fatal("authorized device discovery failed")
 	}
+	observer := shortSession()
+	observerClient, err := client.New(client.Config{BaseURL: base, SessionToken: observer.Token, AllowHTTP: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer observerClient.Close()
+	nodes, err := observerClient.RunnerNodes(ctx, e.project.ProjectID, "", 20)
+	if err != nil || len(nodes.Items) != 1 || nodes.Items[0].ID != device.ID || nodes.Items[0].State != "active" || nodes.LiveProbe {
+		t.Fatalf("observed node registration: %+v %v", nodes, err)
+	}
 	newJob := func(name string) (dc.CreateJob, localassistant.Job) {
 		t.Helper()
 		input := client.ImportInput{Schema: client.ImportInputSchema, Assets: []client.ImportAsset{{Key: "selected", Directory: ".", Classification: "final", Push: client.PushInput{ProjectID: string(e.project.ProjectID), Slug: "device-control/selected", Content: client.ContentInput{AssetType: "doc", Files: []client.InputFile{{Path: "selected.txt", Role: "primary"}}, Rights: json.RawMessage(`{"usage":"reference","license":"LicenseRef-Synthetic","redistribute_raw":false,"noai":true,"sensitivity":"normal"}`)}}}}}

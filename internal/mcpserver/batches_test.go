@@ -13,6 +13,9 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/oujinhaoai/lantai/internal/client"
+	"github.com/oujinhaoai/lantai/internal/contract/canonjson"
+	"github.com/oujinhaoai/lantai/internal/contract/digest"
+	"github.com/oujinhaoai/lantai/internal/contract/ids"
 )
 
 func batchTestSession(t *testing.T, workspace string, handler http.HandlerFunc) *mcp.ClientSession {
@@ -117,6 +120,10 @@ func TestBatchPlanNoRemoteWritesOriginalResumeAndChangedSource(t *testing.T) {
 	r, first := resourceCall(t, cs, "import_plan", args)
 	if r.IsError || first["planned"] != float64(1) || first["receipt_sha256"] == "" {
 		t.Fatal(first)
+	}
+	r, audit := resourceCall(t, cs, "import_audit", map[string]any{"input_file": "reports/plan.json", "directory": "source", "output_file": "reports/audit.json"})
+	if r.IsError || audit["verified_current_source"] != true || audit["estimate_only"] != true || audit["source_retirement_authorized"] != false {
+		t.Fatal("import audit", audit)
 	}
 	original, err := client.ReadPrivate(filepath.Join(root, "reports", "plan.json"))
 	if err != nil {
@@ -239,5 +246,46 @@ func TestBatchPrivateNativePathsKeepToolPathBoundary(t *testing.T) {
 		if _, err := a.localPath(bad, false); err == nil {
 			t.Fatalf("accepted non-tool path %q", bad)
 		}
+	}
+}
+
+func TestWorksetAuditMCPReadOnlyReceiptAndMissing(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"copy", "copy/scene", "specs", "reports"} {
+		if err := os.Mkdir(filepath.Join(root, filepath.FromSlash(name)), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw := []byte("synthetic blender scene")
+	path := filepath.Join(root, "copy", "scene", "scene.blend")
+	if err := os.WriteFile(path, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	e := client.WorksetEntry{AssetID: string(ids.New()), VersionID: string(ids.New()), Destination: "scene"}
+	def := client.WorksetInput{Schema: client.WorksetSchema, Entries: []client.WorksetEntry{e}, Entrypoints: []string{"scene/scene.blend"}}
+	b, _ := json.Marshal(def)
+	canonical, err := canonjson.Canonicalize(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt := client.WorksetReceipt{Schema: client.WorksetReceiptSchema, InputDigest: digest.Of(canonical), State: "completed", FileCount: 1, TotalBytes: int64(len(raw)), Entrypoints: def.Entrypoints, Entries: []client.WorksetPlannedEntry{{WorksetEntry: e, InstanceID: string(ids.New()), ManifestDigest: digest.Of([]byte("synthetic manifest")), Files: []client.WorksetFile{{Path: "scene/scene.blend", SourcePath: "scene.blend", Size: int64(len(raw)), SHA256: strings.TrimPrefix(string(digest.Of(raw)), "sha256:"), State: "verified"}}}}}
+	batchWrite(t, filepath.Join(root, "specs", "receipt.json"), receipt)
+	cs := batchTestSession(t, root, func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("offline audit hit remote %s", r.URL)
+		w.WriteHeader(500)
+	})
+	r, good := resourceCall(t, cs, "workset_audit", map[string]any{"input_file": "specs/receipt.json", "directory": "copy", "output_file": "reports/audit.json"})
+	if r.IsError || good["complete"] != true || good["current_remote_authorized"] != false {
+		t.Fatal(good)
+	}
+	if err = os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	r, bad := resourceCall(t, cs, "workset_audit", map[string]any{"input_file": "specs/receipt.json", "directory": "copy", "output_file": "reports/missing.json"})
+	if !r.IsError {
+		t.Fatal(bad)
+	}
+	if _, err = os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("audit repaired missing input")
 	}
 }

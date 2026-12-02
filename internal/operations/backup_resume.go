@@ -212,3 +212,29 @@ func validateResetCapture(dir string, want BackupManifest) error {
 	}
 	return nil
 }
+
+// BackupSnapshotComplete reports whether the exact source-owned resume record
+// already completed capture. Only the existing resume path can re-verify that
+// snapshot; this is an admission hint, not acceptance or a recovery proof.
+func (i *Instance) BackupSnapshotComplete(ctx context.Context, id ids.ID, destination string) (bool, error) {
+	if err := i.gate.RequireMaintenance(ctx); err != nil {
+		return false, err
+	}
+	if !id.Valid() {
+		return false, errors.New("operations: invalid backup ID")
+	}
+	release, err := i.lockBackup(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer release()
+	target, err := independentTarget(i.layout.Home, destination)
+	if err != nil {
+		return false, err
+	}
+	rec, err := i.readBoundBackupRecord(id, target)
+	if err != nil {
+		return false, err
+	}
+	return rec.Manifest.State == "complete", nil
+}

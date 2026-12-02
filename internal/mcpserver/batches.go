@@ -51,6 +51,8 @@ func (a *adapter) batchTools(has func(string) bool) {
 		name, cap, description string
 		plan                   bool
 	}{
+		{"import_audit", "uploads", "Revalidate an original local import plan and count identical selected bytes separately per declared project. Estimate only; no upload, merging, deletion, or source retirement. Saves a private immutable audit outside the source.", true},
+		{"workset_audit", "exact_read", "Rehash only the exact files named in a completed fixed workset receipt in the selected local copy; report missing/changed/unsafe files and declared dependencies. Historical receipt is not current remote authority or native continuation. No repair, download, or transfer; saves a private immutable audit.", true},
 		{"import_plan", "uploads", "Hash an explicit private JSON import selection inside directory, without remote writes. Saves an immutable original plan outside the source and returns only bounded counts/hash; inspect it before import_apply.", true},
 		{"import_apply", "uploads", "Apply only the original reviewed import plan with its original private state_directory. Saves every partial historical receipt; unknown and description_pending never cause replacement keys. Input/source changes fail closed. Output is a bounded receipt; verify actual remote bytes separately.", false},
 		{"import_verify", "exact_read", "Recheck the original plan, report and state against current remote permissions/purpose and actual downloaded SHA/size in an independent destination. Explicit purpose required. Historical receipts alone cannot set current_remote_verified.", false},
@@ -82,7 +84,7 @@ func (a *adapter) executeBatch(ctx context.Context, action string, immutable boo
 		return fail(err)
 	}
 	var directory string
-	if action == "workset_plan" || action == "workset_pull" {
+	if action == "workset_plan" || action == "workset_pull" || action == "workset_audit" {
 		directory, err = a.localBatchDirectory(in.Directory)
 	} else {
 		directory, err = a.localDirectory(in.Directory)
@@ -146,6 +148,26 @@ func (a *adapter) executeBatch(ctx context.Context, action string, immutable boo
 	}
 	var value any
 	switch action {
+	case "import_audit":
+		var plan client.ImportPlan
+		if err = a.loadBatchPrivate(input, &plan); err != nil {
+			return fail(err)
+		}
+		if _, err = a.workspaceStoredDirectory(plan.SourceRoot); err != nil {
+			return fail(err)
+		}
+		value, err = client.AuditImportPlan(ctx, plan, directory)
+	case "workset_audit":
+		var receipt client.WorksetReceipt
+		if err = a.loadBatchPrivate(input, &receipt); err != nil {
+			return fail(err)
+		}
+		var audit client.LocalWorksetAudit
+		audit, err = client.AuditLocalWorkset(ctx, receipt, directory)
+		value = audit
+		if err == nil && !audit.Complete {
+			err = errcode.New(errcode.PreconditionFailed, "fixed working copy incomplete; inspect saved audit")
+		}
 	case "import_plan":
 		var selection client.ImportInput
 		if err = a.loadBatchPrivate(input, &selection); err == nil {
@@ -312,6 +334,10 @@ func (a *adapter) readBatchPrivate(path string) ([]byte, error) {
 func batchSummary(value any) map[string]any {
 	out := map[string]any{"saved": true}
 	switch v := value.(type) {
+	case client.ImportPlanAudit:
+		out["schema"], out["plan_digest"], out["verified_current_source"], out["projects"], out["estimate_only"], out["source_retirement_authorized"] = v.Schema, v.PlanDigest, v.VerifiedCurrentSource, len(v.Projects), v.EstimateOnly, false
+	case client.LocalWorksetAudit:
+		out["schema"], out["input_digest"], out["complete"], out["verified_count"], out["missing_count"], out["changed_count"], out["unavailable_count"], out["current_remote_authorized"], out["source_retirement_authorized"] = v.Schema, v.InputDigest, v.Complete, v.VerifiedCount, v.MissingCount, v.ChangedCount, v.UnavailableCount, false, false
 	case client.ImportPlan:
 		out["schema"], out["plan_digest"], out["planned"], out["selected_files"], out["selected_bytes"], out["uncovered"] = v.Schema, v.Digest, len(v.Input.Assets), v.SelectedFiles, v.SelectedBytes, len(v.Uncovered)
 	case client.ImportReport:
