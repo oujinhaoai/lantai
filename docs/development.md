@@ -46,6 +46,7 @@
 | 完整包离线聚合诊断 | `go run ./cmd/lantai backup-package-status -snapshot <selected-complete-snapshot-directory>`；[诊断与续传](recovery-package.md) |
 | 只读完整备份复用评估 | `go run ./cmd/lantai backup-evaluate -baseline <earlier-complete.lantai> -candidate <later-complete.lantai>`；[估算与边界](design/incremental-backup-evaluation.md) |
 | 离线共享备份点及独立全量导出 | `go run ./cmd/lantai backup-store import -store <private-dir> -package <complete.lantai>`；`go run ./cmd/lantai backup-store export -store <private-dir> -backup-id <original-id> -package <private-export-dir>/point.lantai`；[首切片边界](design/incremental-backup-evaluation.md#已实现的离线共享存储首切片) |
+| 在线增量合成验证（macOS/Linux，本机私有临时目录） | `go test -race -count=1 -v -tags lantai_incremental_experiment ./internal/operations ./internal/application -run '^TestOnlineIncremental'`；[A/B/C 与合成手动入口](design/incremental-backup-evaluation.md#合成-abc-与手动管理验证) |
 | 共同备份与完整校验 | `go run ./cmd/lantai backup -home <数据根> -destination <空备份目录>`；`go run ./cmd/lantai backup-verify -backup <备份目录>` |
 | 空目录恢复（保持维护状态） | `go run ./cmd/lantai restore -home <空目录> -backup <完整备份> -key-dir <单独恢复的原密钥目录>` |
 | 领域核验 / 恢复分派 / 索引重建 | `go run ./cmd/lantai fsck -home <数据根>`；`recover`；`reindex` |

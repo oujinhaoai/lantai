@@ -105,7 +105,7 @@ CLI/MCP 已提供私人固定工作集记录的列举、保存/重开、原状�
 
 `runner queue/status/nodes` 为当前授权范围内的手动任务候选、原私有 Runner 与服务端独立对账、设备登记观察；不自动派发或探测节点，预算及人工审批规则不变。`asset workset audit` 复验固定工作集本机实际字节及依赖，`asset import audit` 复验原计划并按声明项目估算重复字节；不授予远程权限、不自动合并/删除。后续跨机、多模态与短剧[分阶段设计](docs/design/production-next-slices.md)尚未实施。
 
-现行完整备份格式和独立恢复不变；管理员本机 `backup-evaluate` 只读核验两份同实例/代次完整包或兼容快照，估算相同不可变 CAS 字节；`backup-store import/export` 在本机 macOS/Linux 专用私有目录中离线导入已经完成的包，复用已核验 CAS 原件并逐点导出字节完全相同的独立完整包。不引入在线增量捕获、GC 或新恢复格式。见[增量备份评估](docs/design/incremental-backup-evaluation.md)。
+现行完整备份格式和独立恢复不变；管理员本机 `backup-evaluate` 只读核验两份同实例/代次完整包或兼容快照，估算相同不可变 CAS 字节；`backup-store import/export` 在本机 macOS/Linux 专用私有目录中离线导入已经完成的包，复用已核验 CAS 原件并逐点导出字节完全相同的独立完整包。另有显式构建标签的[在线增量合成验证](docs/design/incremental-backup-evaluation.md#在线增量合成首切片)，测试二进制可显式启用 stdin 手动验证，不接入现有管理 API、界面、在线命令或计划，不引入 GC 或新恢复格式。
 
 固定版本比较、PNG/JPEG/WebP缩略图与PNG代理、受限OBJ/内嵌GLB结构与线框、PCM16 WAV峰值、固定两版图像并排及Unicode工作集TAR已有CLI/MCP[有界派生入口](docs/contracts/asset-derivations.md)；实际源授权与字节重验，产物和完整回执私有保存，拒绝后不自动换用途。
 
