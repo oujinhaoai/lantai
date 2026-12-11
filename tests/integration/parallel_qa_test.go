@@ -157,10 +157,32 @@ func TestParallelQARejectsDuplicateActorAndPreservesUnknownStop(t *testing.T) {
 	duplicate := run("qa-duplicate")
 	f.qaByKey(duplicate, "qa", f.checker, "pass")
 	f.sync()
-	f.qaByKey(duplicate, "qa_second", f.checker, "pass")
+	view := f.flow(duplicate)
+	firstOp := f.latest(view, "qa").StepRun.AuthorityOperationID
+	secondTask := f.latest(view, "qa_second").StepRun.TaskIDs[0]
+	secondAttempt := f.claim(f.checker, secondTask)
+	subject := view.Meta.Subject
+	evidence, err := f.source.AppendEvidence(ctx, f.checker, f.key(), ledger.ReviewEvidenceInput{ProjectID: f.project.ProjectID, Ref: subject.Ref, Flow: subject.Flow, ManifestDigest: f.versionOf(subject.Ref).ManifestDigest, Kind: "qa_report", QA: &ledger.QAReport{Tool: "synthetic-viewer", ToolVersion: "1", Observations: "second criterion checked", Verdict: "pass"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.tasks.Submit(ctx, f.checker, f.key(), tasks.SubmitRequest{AttemptRef: attemptRef(f, secondTask, secondAttempt)}); err != nil {
+		t.Fatal(err)
+	}
+	completion := tasks.CompleteRequest{TaskRef: tasks.TaskRef{ProjectID: f.project.ProjectID, TaskID: secondTask, ExpectedRevision: f.task(secondTask).Task.Revision}, AuthorityOperationID: firstOp}
+	if _, err = f.tasks.Complete(ctx, f.checker, f.key(), completion); errcode.CodeOf(err) != errcode.ChecksNotSatisfied {
+		t.Fatal("same checker reused the first seat's report for the second seat", err)
+	}
+	completion.AuthorityOperationID, err = f.ledger.EvidenceOperation(ctx, evidence.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.tasks.Complete(ctx, f.checker, f.key(), completion); err != nil {
+		t.Fatal(err)
+	}
 	f.sync()
 	f.dispatch()
-	view := f.flow(duplicate)
+	view = f.flow(duplicate)
 	if view.Flow.State != "failed" || view.Meta.ReviewTargetID != "" || view.Meta.Failure != "parallel_qa_requires_distinct_actors_and_evidence" {
 		t.Fatal("duplicate checker advanced join", view.Meta)
 	}
@@ -177,5 +199,33 @@ func TestParallelQARejectsDuplicateActorAndPreservesUnknownStop(t *testing.T) {
 	f.dispatch()
 	if f.task(active).Task.State != "reconciling" || f.task(idle).Task.State != "cancelled" || f.flow(cancel).Flow.State != "cancelled" {
 		t.Fatal("cancel fabricated active execution stop")
+	}
+	if v := f.flow(cancel).ParallelQA; v.State != "pending_reconciliation" || v.Branches[0].State != "reconciling" || v.Branches[1].State != "cancelled" {
+		t.Fatalf("flow summary hid the unsettled cancelled attempt: %+v", v)
+	}
+	a := f.task(active).Attempt
+	if _, err := f.tasks.Reconcile(ctx, f.owner, f.key(), tasks.ReconcileRequest{ProjectID: f.project.ProjectID, TaskID: active, AttemptID: a.ID, ExpectedRevision: a.Revision, TerminationConfirmed: true, Reason: "fixture stop confirmed"}); err != nil {
+		t.Fatal(err)
+	}
+	f.sync()
+	if v := f.flow(cancel).ParallelQA; v.State != "cancelled" || v.Branches[0].State != "cancelled" {
+		t.Fatalf("confirmed cancellation is not visible: %+v", v)
+	}
+
+	single := run("qa-single-cancel")
+	view = f.flow(single)
+	idle = f.latest(view, "qa_second").StepRun.TaskIDs[0]
+	if _, err := f.tasks.Cancel(ctx, f.owner, f.key(), tasks.CancelRequest{TaskRef: tasks.TaskRef{ProjectID: f.project.ProjectID, TaskID: idle, ExpectedRevision: f.task(idle).Task.Revision}, Reason: "one seat unavailable"}); err != nil {
+		t.Fatal(err)
+	}
+	f.sync()
+	if v := f.flow(single); v.Flow.State != "waiting" || v.ParallelQA.State != "collecting" || v.ParallelQA.Branches[1].State != "cancelled" {
+		t.Fatal("cancelled seat declared a result before the peer settled", v.Flow.State, v.ParallelQA)
+	}
+	f.qaByKey(single, "qa", f.checker, "fail")
+	f.sync()
+	f.dispatch()
+	if v := f.flow(single); v.Flow.State != "failed" || v.ParallelQA.State != "blocked" || v.Meta.ReviewTargetID != "" || len(v.Meta.Rounds) != 0 {
+		t.Fatal("cancelled QA seat was treated as a valid pass/fail result", v.Flow.State, v.ParallelQA)
 	}
 }

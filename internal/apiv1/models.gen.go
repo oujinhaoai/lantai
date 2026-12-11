@@ -1355,6 +1355,39 @@ func (e M2ExtensionsEnablementViewTarget) Valid() bool {
 	}
 }
 
+// Defines values for M2WorkflowParallelQAViewState.
+const (
+	M2WorkflowParallelQAViewStateAllPassed             M2WorkflowParallelQAViewState = "all_passed"
+	M2WorkflowParallelQAViewStateAwaitingCandidate     M2WorkflowParallelQAViewState = "awaiting_candidate"
+	M2WorkflowParallelQAViewStateBlocked               M2WorkflowParallelQAViewState = "blocked"
+	M2WorkflowParallelQAViewStateCancelled             M2WorkflowParallelQAViewState = "cancelled"
+	M2WorkflowParallelQAViewStateCollecting            M2WorkflowParallelQAViewState = "collecting"
+	M2WorkflowParallelQAViewStatePendingReconciliation M2WorkflowParallelQAViewState = "pending_reconciliation"
+	M2WorkflowParallelQAViewStateReworkRequired        M2WorkflowParallelQAViewState = "rework_required"
+)
+
+// Valid indicates whether the value is a known member of the M2WorkflowParallelQAViewState enum.
+func (e M2WorkflowParallelQAViewState) Valid() bool {
+	switch e {
+	case M2WorkflowParallelQAViewStateAllPassed:
+		return true
+	case M2WorkflowParallelQAViewStateAwaitingCandidate:
+		return true
+	case M2WorkflowParallelQAViewStateBlocked:
+		return true
+	case M2WorkflowParallelQAViewStateCancelled:
+		return true
+	case M2WorkflowParallelQAViewStateCollecting:
+		return true
+	case M2WorkflowParallelQAViewStatePendingReconciliation:
+		return true
+	case M2WorkflowParallelQAViewStateReworkRequired:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ManagementBatchCheckAcceptance.
 const (
 	ManagementBatchCheckAcceptanceBlocked ManagementBatchCheckAcceptance = "blocked"
@@ -5777,7 +5810,10 @@ type M2WorkflowFlowView struct {
 	Commands *[]M2WorkflowCommandView `json:"commands"`
 	Flow     LantaiFlowV1             `json:"flow"`
 	Meta     M2WorkflowFlowMeta       `json:"meta"`
-	Steps    *[]M2WorkflowStepView    `json:"steps"`
+
+	// ParallelQa Read-only status for the current production round, present only on opt-in parallel QA flows. All passed is not a human approval.
+	ParallelQa *M2WorkflowParallelQAView `json:"parallel_qa,omitempty"`
+	Steps      *[]M2WorkflowStepView     `json:"steps"`
 }
 
 // M2WorkflowJobEvidence defines model for M2WorkflowJobEvidence.
@@ -5817,6 +5853,20 @@ type M2WorkflowJobStepDef struct {
 	Processor string `json:"processor"`
 }
 
+// M2WorkflowParallelQAView Read-only status for the current production round, present only on opt-in parallel QA flows. All passed is not a human approval.
+type M2WorkflowParallelQAView struct {
+	Branches []M2WorkflowQABranchView `json:"branches"`
+
+	// Candidate 指向具体版本的永久引用；持久保存时 instance_id 必填。
+	Candidate       *PermanentRef                 `json:"candidate,omitempty"`
+	ProductionRound int                           `json:"production_round"`
+	Reason          *string                       `json:"reason,omitempty"`
+	State           M2WorkflowParallelQAViewState `json:"state"`
+}
+
+// M2WorkflowParallelQAViewState defines model for M2WorkflowParallelQAView.State.
+type M2WorkflowParallelQAViewState string
+
 // M2WorkflowProductionRecord defines model for M2WorkflowProductionRecord.
 type M2WorkflowProductionRecord struct {
 	At string `json:"at"`
@@ -5830,6 +5880,33 @@ type M2WorkflowProductionRecord struct {
 	Output  *PermanentRef   `json:"output,omitempty"`
 	Round   int             `json:"round"`
 	Subject *M2TasksSubject `json:"subject,omitempty"`
+}
+
+// M2WorkflowQABranchView defines model for M2WorkflowQABranchView.
+type M2WorkflowQABranchView struct {
+	// AttemptId 服务端生成的 ULID，只接受 26 位大写 Crockford Base32 规范形式。
+	AttemptId *Ulid `json:"attempt_id,omitempty"`
+
+	// AuthorityOperationId 服务端生成的 ULID，只接受 26 位大写 Crockford Base32 规范形式。
+	AuthorityOperationId *Ulid `json:"authority_operation_id,omitempty"`
+
+	// CheckerId 服务端生成的 ULID，只接受 26 位大写 Crockford Base32 规范形式。
+	CheckerId     *Ulid `json:"checker_id,omitempty"`
+	CriteriaCount int   `json:"criteria_count"`
+
+	// EvidenceId 服务端生成的 ULID，只接受 26 位大写 Crockford Base32 规范形式。
+	EvidenceId *Ulid `json:"evidence_id,omitempty"`
+
+	// SeatId 服务端生成的 ULID，只接受 26 位大写 Crockford Base32 规范形式。
+	SeatId  *Ulid  `json:"seat_id,omitempty"`
+	State   string `json:"state"`
+	StepKey string `json:"step_key"`
+
+	// StepRunId 服务端生成的 ULID，只接受 26 位大写 Crockford Base32 规范形式。
+	StepRunId *Ulid `json:"step_run_id,omitempty"`
+
+	// TaskId 服务端生成的 ULID，只接受 26 位大写 Crockford Base32 规范形式。
+	TaskId *Ulid `json:"task_id,omitempty"`
 }
 
 // M2WorkflowResult defines model for M2WorkflowResult.

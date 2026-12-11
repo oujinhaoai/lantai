@@ -13,7 +13,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/oujinhaoai/lantai/internal/contract/digest"
 )
@@ -25,11 +27,16 @@ var hermesTextBridge []byte
 // Hermes source copy. It is an operator configuration, never a task parameter.
 // This first adapter only supports a loopback OpenAI-compatible model endpoint.
 type HermesTextConfig struct {
-	Python      string `json:"python"`
-	Source      string `json:"source"`
-	Model       string `json:"model"`
-	ProviderURL string `json:"provider_url"`
+	Python         string `json:"python"`
+	Source         string `json:"source"`
+	Model          string `json:"model"`
+	ProviderURL    string `json:"provider_url"`
+	SyntheticProbe bool   `json:"synthetic_probe,omitempty"`
 }
+
+const HermesSyntheticBrief = "Write one sentence about a fictional paper boat floating on a quiet pond."
+
+const hermesSyntheticModel = "gpt-6.2-sol"
 
 type HermesTextBackend struct {
 	config   HermesTextConfig
@@ -40,8 +47,11 @@ func NewHermesTextBackend(ctx context.Context, cfg HermesTextConfig) (*HermesTex
 	if !filepath.IsAbs(cfg.Python) || !filepath.IsAbs(cfg.Source) || cfg.Model == "" || len(cfg.Model) > 128 || strings.ContainsAny(cfg.Model, "\r\n\x00") {
 		return nil, runnerInvalid("explicit Python, Hermes source copy and model required")
 	}
+	if cfg.SyntheticProbe && cfg.Model != hermesSyntheticModel {
+		return nil, runnerInvalid("synthetic probe requires gpt-6.2-sol")
+	}
 	u, err := url.Parse(cfg.ProviderURL)
-	if err != nil || u.Scheme != "http" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "/v1" || u.Port() == "" {
+	if err != nil || u.Scheme != "http" || u.User != nil || u.ForceQuery || u.RawQuery != "" || u.Fragment != "" || u.EscapedPath() != "/v1" || u.Port() == "" {
 		return nil, runnerInvalid("Hermes adapter requires a fixed loopback HTTP /v1 model endpoint")
 	}
 	ip := net.ParseIP(u.Hostname())
@@ -65,11 +75,21 @@ func NewHermesTextBackend(ctx context.Context, cfg HermesTextConfig) (*HermesTex
 		return nil, e
 	}
 	// This is an adapter entry fingerprint, not whole-package attestation.
-	raw, _ := json.Marshal([]string{string(digest.Of(hermesTextBridge)), entryHash, pythonHash, cfg.Model, cfg.ProviderURL})
+	raw, _ := json.Marshal([]string{string(digest.Of(hermesTextBridge)), entryHash, pythonHash, cfg.Model, cfg.ProviderURL, strconv.FormatBool(cfg.SyntheticProbe)})
 	return &HermesTextBackend{config: cfg, identity: digest.Of(raw)}, nil
 }
 
 func (h *HermesTextBackend) Identity() digest.Digest { return h.identity }
+
+func (h *HermesTextBackend) checkPlan(c *Client, p TextProductionPlan) error {
+	if h.config.SyntheticProbe {
+		ip := net.ParseIP(c.base.Hostname())
+		if ip == nil || !ip.IsLoopback() || p.Brief != HermesSyntheticBrief || p.MaxCalls != 1 || p.AutoResume || p.MaxBytes > 4096 || p.WallTimeMS > 60_000 {
+			return runnerInvalid("synthetic probe requires a literal loopback Lantai instance, the fixed brief, one call, at most 4096 bytes/60 seconds and no auto-resume")
+		}
+	}
+	return nil
+}
 
 type boundedTextOutput struct {
 	buf bytes.Buffer
@@ -84,6 +104,9 @@ func (b *boundedTextOutput) Write(p []byte) (int, error) {
 }
 
 func (h *HermesTextBackend) GenerateText(ctx context.Context, brief string, maxBytes int64) (TextProductionResult, error) {
+	if h.config.SyntheticProbe && (brief != HermesSyntheticBrief || maxBytes > 4096) {
+		return TextProductionResult{Stopped: true}, runnerInvalid("synthetic probe brief or byte limit changed")
+	}
 	// Recheck the fingerprint before every call; a changed entry cannot silently
 	// run under the old plan. The source copy and Python remain trusted local code.
 	current, err := NewHermesTextBackend(ctx, h.config)
@@ -105,8 +128,17 @@ func (h *HermesTextBackend) GenerateText(ctx context.Context, brief string, maxB
 	if err = os.WriteFile(script, hermesTextBridge, 0600); err != nil {
 		return TextProductionResult{Stopped: true}, err
 	}
-	input, _ := json.Marshal(map[string]any{"brief": brief, "max_bytes": maxBytes})
-	cmd := exec.CommandContext(ctx, h.config.Python, "-I", "-B", script, h.config.Source, h.config.Model, h.config.ProviderURL)
+	// Give the isolated child its own deadline as well. A Go context cannot
+	// terminate the child if the runner process itself is killed.
+	timeout := 10 * time.Minute
+	if deadline, ok := ctx.Deadline(); ok {
+		timeout = min(timeout, time.Until(deadline))
+	}
+	if timeout <= 0 || ctx.Err() != nil {
+		return TextProductionResult{Stopped: true}, context.DeadlineExceeded
+	}
+	input, _ := json.Marshal(map[string]any{"brief": brief, "max_bytes": maxBytes, "timeout_ms": max(1, timeout.Milliseconds())})
+	cmd := exec.CommandContext(ctx, h.config.Python, "-I", "-B", script, h.config.Source, h.config.Model, h.config.ProviderURL, strconv.FormatBool(h.config.SyntheticProbe))
 	cmd.Dir = scratch
 	// No inherited Lantai credentials, provider keys, proxies or Hermes profile.
 	cmd.Env = []string{"HOME=" + home, "HERMES_HOME=" + profile, "TMPDIR=" + scratch, "LANG=en_US.UTF-8"}
@@ -119,12 +151,18 @@ func (h *HermesTextBackend) GenerateText(ctx context.Context, brief string, maxB
 		return TextProductionResult{}, fmt.Errorf("client: Hermes completion unconfirmed: %w", err)
 	}
 	var out struct {
-		Text string `json:"text"`
+		Text        string                `json:"text"`
+		Observation *TextModelObservation `json:"model_observation"`
 	}
 	decoder := json.NewDecoder(bytes.NewReader(output.buf.Bytes()))
 	decoder.DisallowUnknownFields()
 	if err = decoder.Decode(&out); err != nil || decoder.Decode(new(any)) != io.EOF || int64(len(out.Text)) > maxBytes || strings.TrimSpace(out.Text) == "" {
 		return TextProductionResult{}, runnerInvalid("Hermes result was not a single bounded text document")
 	}
-	return TextProductionResult{Text: out.Text, Stopped: true}, nil
+	obs := out.Observation
+	if obs == nil || obs.EndpointAttempts != 1 || obs.RequestedModel != h.config.Model ||
+		(h.config.SyntheticProbe && (obs.RequestedEffort != "xhigh" || obs.RequestedTier != "default")) {
+		return TextProductionResult{}, runnerInvalid("Hermes request did not match the expected wire observation")
+	}
+	return TextProductionResult{Text: out.Text, Stopped: true, Observation: obs}, nil
 }

@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/oujinhaoai/lantai/internal/mcpserver"
 	"github.com/oujinhaoai/lantai/internal/storage"
 	"github.com/oujinhaoai/lantai/internal/storage/transfer"
+	"github.com/oujinhaoai/lantai/tests/fixtures/media"
 )
 
 func TestAgentBoundedAssetDerivationsActualBytes(t *testing.T) {
@@ -33,10 +35,7 @@ func TestAgentBoundedAssetDerivationsActualBytes(t *testing.T) {
 	}
 	image := e.ingest(agent.Context, "derivations/image", webp, *rights)
 	object := e.ingest(agent.Context, "derivations/obj", []byte("mtllib ../../outside.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n"), *rights)
-	wavBytes, err := os.ReadFile("../fixtures/media/sample.wav")
-	if err != nil {
-		t.Fatal(err)
-	}
+	wavBytes := media.PCM24Stereo(media.PCM24ReviewFrames, false)
 	glbBytes, err := os.ReadFile("../fixtures/media/triangle.glb")
 	if err != nil {
 		t.Fatal(err)
@@ -52,7 +51,7 @@ func TestAgentBoundedAssetDerivationsActualBytes(t *testing.T) {
 	}
 	defer c.Close()
 	root := t.TempDir()
-	for _, name := range []string{"specs", "reports", "artifacts", "source", "image-cache", "obj-cache", "compare-cache", "tar-cache", "wav-cache", "glb-cache", "pair-cache", "image-source"} {
+	for _, name := range []string{"specs", "reports", "artifacts", "source", "image-cache", "obj-cache", "compare-cache", "tar-cache", "wav-cache", "glb-cache", "pair-cache", "image-source", "stem-source", "stem-cache"} {
 		if err := os.Mkdir(filepath.Join(root, name), 0700); err != nil {
 			t.Fatal(err)
 		}
@@ -164,12 +163,72 @@ func TestAgentBoundedAssetDerivationsActualBytes(t *testing.T) {
 	if objectPage["total_items"] != float64(3) || objectPage["complete"] != false || objectPage["current_remote_verified"] != false {
 		t.Fatal("OBJ structure cannot be read in bounded pages", objectPage)
 	}
-	wavSpec := client.DerivationInput{Schema: client.DerivationInputSchema, Action: "wav_waveform", Purpose: "archive_review", Source: &client.DerivationSource{FixedVersionRef: client.FixedVersionRef{AssetID: string(wav.AssetID), VersionID: string(wav.VersionID)}, Path: "content.txt"}}
-	derive("wave.json", "wav-cache", wavSpec, false)
-	var waveform assettools.Waveform
-	rawWave, err := os.ReadFile(filepath.Join(root, "artifacts/wave.json"))
-	if err != nil || json.Unmarshal(rawWave, &waveform) != nil || len(waveform.Bins) != 256 {
-		t.Fatal("real PCM waveform missing", err)
+	index := media.PCM24Pulse
+	wavSpec := client.DerivationInput{Schema: client.DerivationInputSchema, Action: "wav_waveform", Purpose: "archive_review", SampleIndex: &index, Source: &client.DerivationSource{FixedVersionRef: client.FixedVersionRef{AssetID: string(wav.AssetID), VersionID: string(wav.VersionID)}, Path: "content.txt"}}
+	stem := media.PCM24Stereo(media.PCM24StemFrames, true)
+	if err := os.WriteFile(filepath.Join(root, "stem-source/stem.wav"), stem, 0600); err != nil {
+		t.Fatal(err)
+	}
+	stemResponse, err := c.Push(t.Context(), client.PushInput{ProjectID: string(e.project.ProjectID), Slug: "derivations/stem", Content: client.ContentInput{AssetType: "audio", Files: []client.InputFile{{Path: "stem.wav", Role: "primary"}}, Rights: rightsRaw}}, filepath.Join(root, "stem-source"), filepath.Join(root, "stem.state.json"), false)
+	var stemVersion apiv1.CommitResult
+	if err != nil || stemResponse.Decode(&stemVersion) != nil || stemVersion.VersionId == "" {
+		t.Fatal("real PCM24 stem ingest", err)
+	}
+	stemSpec := wavSpec
+	stemSpec.Source = &client.DerivationSource{FixedVersionRef: client.FixedVersionRef{AssetID: stemVersion.AssetId, VersionID: stemVersion.VersionId}, Path: "stem.wav"}
+	evidenceDir := ""
+	if os.Getenv("LANTAI_AVAILABILITY_EVIDENCE_DIR") != "" {
+		evidenceDir = availabilityWork(t)
+	}
+	for _, tc := range []struct {
+		name, directory string
+		spec            client.DerivationInput
+		source          []byte
+		frames, bin     int
+	}{
+		{"wave.json", "wav-cache", wavSpec, wavBytes, media.PCM24ReviewFrames, 32},
+		{"stem.json", "stem-cache", stemSpec, stem, media.PCM24StemFrames, 1},
+	} {
+		derive(tc.name, tc.directory, tc.spec, false)
+		out.Reset()
+		stderr.Reset()
+		args = []string{"asset", "derive", "--input", filepath.Join(root, "specs", tc.name+".json"), "--directory", filepath.Join(root, tc.directory), "--artifact", filepath.Join(root, "artifacts", "cli-"+tc.name), "--output", filepath.Join(root, "reports", "cli-"+tc.name), "--server", origin, "--allow-http", "--session-file", filepath.Join(root, "specs/session.json")}
+		if exit := cli.Run(t.Context(), args, &out, &stderr); exit != 0 {
+			t.Fatal(exit, stderr.String())
+		}
+		var cliWAV, mcpWAV client.DerivationReceipt
+		read("reports/cli-"+tc.name, &cliWAV)
+		read("reports/"+tc.name+".json", &mcpWAV)
+		var waveform assettools.Waveform
+		read("artifacts/"+tc.name, &waveform)
+		if cliWAV.Artifact != mcpWAV.Artifact || !cliWAV.CurrentRemoteVerified || !mcpWAV.CurrentRemoteVerified ||
+			waveform.BitsPerSample != 24 || waveform.SampleRate != 48000 || waveform.Channels != 2 || waveform.Frames != tc.frames ||
+			len(waveform.Bins) != 256 || waveform.Bins[tc.bin] != [2]int32{-8388608, 8388607} || waveform.SelectedSample == nil ||
+			waveform.SelectedSample.Index != index || !slices.Equal(waveform.SelectedSample.Values, []int32{8388607, -8388608}) {
+			t.Fatal("PCM24 CLI/MCP waveform or fixed proof mismatch", tc.name)
+		}
+		sha, size, err := client.HashFile(t.Context(), filepath.Join(root, tc.directory, tc.spec.Source.Path))
+		if err != nil || sha != shaOf(tc.source) || size != int64(len(tc.source)) {
+			t.Fatal("derived source bytes changed", tc.name, err)
+		}
+		if evidenceDir != "" {
+			// Preserve the actual bytes and both receipts, not session files or URLs.
+			for name, from := range map[string]string{
+				tc.name:                  "artifacts/" + tc.name,
+				"cli-" + tc.name:         "artifacts/cli-" + tc.name,
+				"mcp-receipt-" + tc.name: "reports/" + tc.name + ".json",
+				"cli-receipt-" + tc.name: "reports/cli-" + tc.name,
+			} {
+				data, err := os.ReadFile(filepath.Join(root, from))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(evidenceDir, name), data, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		t.Logf("PCM24 %s: v=%s source=%s (%d bytes), CLI/MCP artifact=%s", tc.name, tc.spec.Source.VersionID, sha, size, cliWAV.Artifact.SHA256)
 	}
 	glbSpec := client.DerivationInput{Schema: client.DerivationInputSchema, Action: "glb_wireframe", Purpose: "archive_review", Source: &client.DerivationSource{FixedVersionRef: client.FixedVersionRef{AssetID: string(glb.AssetID), VersionID: string(glb.VersionID)}, Path: "content.txt"}, Edge: 320}
 	derive("glb.svg", "glb-cache", glbSpec, false)
@@ -265,7 +324,9 @@ func TestAgentBoundedAssetDerivationsActualBytes(t *testing.T) {
 	derive("revoked-pair.png", "pair-cache", pair, true)
 	derive("revoked-wave.json", "wav-cache", wavSpec, true)
 	derive("revoked-glb.svg", "glb-cache", glbSpec, true)
-	if _, err := os.Stat(filepath.Join(root, "artifacts/revoked.png")); !os.IsNotExist(err) {
-		t.Fatal("revoked source reused cached bytes", err)
+	for _, name := range []string{"revoked.png", "revoked-wave.json"} {
+		if _, err := os.Stat(filepath.Join(root, "artifacts", name)); !os.IsNotExist(err) {
+			t.Fatal("revoked source reused cached bytes", name, err)
+		}
 	}
 }

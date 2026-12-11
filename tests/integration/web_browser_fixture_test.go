@@ -32,6 +32,7 @@ import (
 	"github.com/oujinhaoai/lantai/internal/operations"
 	"github.com/oujinhaoai/lantai/internal/storage"
 	"github.com/oujinhaoai/lantai/internal/storage/transfer"
+	"github.com/oujinhaoai/lantai/tests/fixtures/media"
 )
 
 func TestWebBrowserFixture(t *testing.T) {
@@ -131,13 +132,14 @@ func TestWebBrowserFixture(t *testing.T) {
 	for _, item := range []struct {
 		name, file string
 		kind       manifest.AssetType
-	}{{"image", "sample.png", manifest.TypeImage}, {"audio", "sample.wav", manifest.TypeAudio}, {"video", "sample.mp4", manifest.TypeVideo}, {"restricted", "sample.png", manifest.TypeImage}} {
+	}{{"image", "sample.png", manifest.TypeImage}, {"video", "sample.mp4", manifest.TypeVideo}, {"restricted", "sample.png", manifest.TypeImage}} {
 		body, err := os.ReadFile(filepath.Join("../fixtures/media", item.file))
 		if err != nil {
 			t.Fatal(err)
 		}
 		seed(item.name, item.kind, map[string][]byte{item.file: body})
 	}
+	seed("audio", manifest.TypeAudio, map[string][]byte{"sample.wav": media.PCM24Stereo(media.PCM24ReviewFrames, false)})
 	glb, err := os.ReadFile("../fixtures/media/triangle.glb")
 	if err != nil {
 		t.Fatal(err)

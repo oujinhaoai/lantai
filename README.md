@@ -42,7 +42,7 @@ Windows 审计清单等原子替换对文件占用错误做有界重试，持续
 
 CLI/MCP 会明确提示“文件已提交、初始著录待完成”的部分成功回执，并保留精确版本引用。`ingest` 与著录所需的 `organize` 分别授权；不因著录待完成而自动扩权或新建上传。见[客户端恢复与最小权限](docs/contracts/client.md#文件已提交初始著录未完成)。
 
-显式 `search candidates` / MCP `resource_candidates` 提供单项目中文多词、精确标签和本地 n-gram 相似候选，当前权限、来源限制及删除状态实时复核；返回有界扫描完整性、方法、分数与固定版本引用。仅检索安全著录，不读取原素材正文、不接入真实语义/跨模态模型。见[候选检索](docs/contracts/query.md#单项目候选检索后续首切片)。
+显式 `search candidates` / MCP `resource_candidates` 提供单项目中文多词、精确标签和本机 n-gram 相似候选。可重建的 1–2 字倒排使候选不再限于旧 512 个身份；当前权限、来源限制、删除状态及匹配结果仍按权威事实复核。返回投影覆盖标志、方法、分数与固定版本引用，不读取原素材正文，也不接入语义或跨模态模型。见[候选检索](docs/contracts/query.md#单项目候选检索)。
 
 `lantai asset` 提供素材画像适配、授权分页后的精确标签交集查找、固定版本工作集，以及显式清单的 `import plan/apply/verify`。计划只读并列出未选资料；apply 复用原上传/提交状态，verify 在独立目录逐文件比对。`references plan/copy/rollback` 为明确选中的笔记生成可审阅改链和独立回退副本，保留声明的切换后固定版本清单。角色、来源和业务状态是普通著录，历史“已通过”不会转成核心审定或发布事实。追加版本保留各自画像快照，当前著录另走条件更新。见[素材管理操作](docs/contracts/asset-workflows.md)、[画像与组合查找](docs/contracts/asset-profile.md)和[固定工作集](docs/contracts/workset.md)。这些客户端能力不自动执行工程、迁移真实目录或替代整馆灾备；真实迁移仍需目标环境与恢复验收。
 
@@ -89,25 +89,25 @@ MCP 补充任务管理、显式 Flow 派发、Run 取消/对账、Job 操作与�
 
 新增 `asset metadata plan/apply` 与对应 MCP 批量著录工具：逐资产冻结原 revision/patch，复用原条件 PATCH 和独立稳定 key，保留部分/冲突并重读核验当前结果；见[批量著录](docs/contracts/metadata-batches.md)。
 
-固定业务 Flow 另提供显式版本 2+ 的[并行质检汇合](docs/contracts/parallel-qa.md)：2–4 个独立 checker 分支、全结束后返工或全通过后真人审定；旧顺序定义及显式派发维持不变。
+固定业务 Flow 提供显式版本 2+ 的[并行质检汇合](docs/contracts/parallel-qa.md)：2–4 个独立 checker 席位，报告绑定固定候选版本和质检 Attempt。全部合法结案后才可返工或提交真人审定，未知分支保留待对账。`lantai flow qa` / MCP `flow_qa_read` 只读本轮汇合；旧顺序定义、显式派发和发布权限不变。
 
 显式本机 `runner comfy` 提供[固定素材 ComfyUI 生产回收](docs/contracts/comfy-production.md) 首切片：固定工作集、单次渲染 attempt、对账、技术质检与来源绑定入藏；`runner comfy-status` 只读原 attempt。可选已授权登记与 boot 证据不证明远程节点身份或未执行；归档幂等不等同渲染去重，v0.47.0 合成支持、实际模型/GPU/跨机另验。
 
-显式本机 `runner text` 提供[受控文稿 Runner](docs/contracts/production-runner.md) 首个切片：选择单一新文稿任务，使用隔离 Hermes 文本调用，沿用服务端租约、预算观察、检查点及提交；默认无自动扫描、无托管宿主、人审不变。
+显式本机 `runner text` 提供[受控文稿 Runner](docs/contracts/production-runner.md)：选择一项未领取过的新文稿任务，沿用服务端租约、预算、检查点和交付；回执关联封存结果、固定版本及可用 `pull` 独立核验的 SHA-256。固定合成探针仅用隔离 Hermes 与 loopback 模型夹具验证，不代表真实 OpenAI 推理或计费；不自动派发、审定或发布。
 
 `asset dependencies` / MCP `dependency_analyze` 为明确选中的 OBJ/MTL/ComfyUI 文本提供有界、摘要绑定的依赖候选，保留未知项且不加载外部内容；见[选定依赖分析](docs/contracts/selected-dependencies.md)。
 
 CLI/MCP 已提供私人固定工作集记录的列举、保存/重开、原状态返库和显式采纳；旧引用保持固定，实际核心回执与当前用途复验后才准备新记录，见[工作集契约](docs/contracts/workset.md#私人工作集记录与明确返库)。
 
-素材详情提供显式本地 MP4/WebM 三个定点帧、PCM16 WAV 峰值波形和受限内嵌 GLB 网格线框；冻结版本比较后可选择共同图片并排。按当前用途检查、完整 SHA 与有界处理，仅本页查看，不自动入藏或审定，不提供真实 DCC/GPU 渲染及通用转码。见[媒体派生](docs/contracts/asset-derivations.md)。
+素材详情提供显式本地 MP4/WebM 三个定点帧、32 MiB 内 PCM16/24 WAV 峰值概览与可选单样本帧数值核读，以及受限内嵌 GLB 网格线框；冻结版本比较后可选择共同图片并排。按当前用途检查、完整 SHA 与有界处理，仅本页查看，不自动入藏或审定，不提供采样精确编辑、真实 DCC/GPU 渲染或通用转码。见[媒体派生](docs/contracts/asset-derivations.md)。
 
 管理员可用本机 `backup-package-status` 只读核验完成快照、最终完整包和保留临时包，原失败任务续传可安全重用唯一精确匹配且已验证的完整临时包；详细脱敏阶段错误、容量检查和无替换发布见[恢复包](docs/recovery-package.md#已完成快照但完整包未发布诊断和同点续传)。
 
 `runner queue/status/nodes` 为当前授权范围内的手动任务候选、原私有 Runner 与服务端独立对账、设备登记观察；不自动派发或探测节点，预算及人工审批规则不变。`asset workset audit` 复验固定工作集本机实际字节及依赖，`asset import audit` 复验原计划并按声明项目估算重复字节；不授予远程权限、不自动合并/删除。后续跨机、多模态与短剧[分阶段设计](docs/design/production-next-slices.md)尚未实施。
 
-现行完整备份格式和独立恢复不变；管理员本机 `backup-evaluate` 只读核验两份同实例/代次完整包或兼容快照，估算相同不可变 CAS 字节；`backup-store import/export` 在本机 macOS/Linux 专用私有目录中离线导入已经完成的包，复用已核验 CAS 原件并逐点导出字节完全相同的独立完整包。不引入在线增量捕获、GC 或新恢复格式。见[增量备份评估](docs/design/incremental-backup-evaluation.md)。
+现行完整备份格式和独立恢复不变；管理员本机 `backup-evaluate` 只读核验两份同实例/代次完整包或兼容快照，估算相同不可变 CAS 字节；`backup-store import/export` 在本机 macOS/Linux 专用私有目录中离线导入已经完成的包，复用已核验 CAS 原件并逐点导出字节完全相同的独立完整包。另有显式构建标签的[在线增量合成验证](docs/design/incremental-backup-evaluation.md#在线增量合成首切片)，测试二进制可显式启用 stdin 手动验证，不接入现有管理 API、界面、在线命令或计划，不引入 GC 或新恢复格式。
 
-固定版本比较、PNG/JPEG/WebP缩略图与PNG代理、受限OBJ/内嵌GLB结构与线框、PCM16 WAV峰值、固定两版图像并排及Unicode工作集TAR已有CLI/MCP[有界派生入口](docs/contracts/asset-derivations.md)；实际源授权与字节重验，产物和完整回执私有保存，拒绝后不自动换用途。
+固定版本比较、PNG/JPEG/WebP缩略图与PNG代理、受限OBJ/内嵌GLB结构与线框、PCM16/24 WAV峰值与可选单样本帧数值核读、固定两版图像并排及Unicode工作集TAR已有CLI/MCP[有界派生入口](docs/contracts/asset-derivations.md)；实际源授权与字节重验，产物和完整回执私有保存，拒绝后不自动换用途。
 
 新目标恢复控制和恢复后所选版本证据已有[CLI入口](docs/contracts/recovery-clients.md)，复用原安装认领、本人因素和HumanOnly实例读取；证据来自真实核心回执及实际逐文件检查，历史重开不恢复当前通过结论。
 

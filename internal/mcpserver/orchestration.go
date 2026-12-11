@@ -14,6 +14,18 @@ import (
 // these commands merely because the first-party MCP adapter supports them.
 func (a *adapter) orchestrationTools(has func(string) bool) error {
 	a.recordChunkTool(has)
+	if has("parallel_qa_read") {
+		mcp.AddTool(a.s, &mcp.Tool{Name: "flow_qa_read", Description: "Read the current fixed candidate version and at most four parallel QA seats, including unresolved attempts and accepted reports. All passed is not human approval or publication.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, _ *mcp.CallToolRequest, in struct {
+			FlowID string `json:"flow_id"`
+		}) (*mcp.CallToolResult, any, error) {
+			if !ids.ID(in.FlowID).Valid() {
+				return readError("flow ULID required")
+			}
+			out, err := a.c.Do(ctx, http.MethodGet, "/api/v1/flows/"+in.FlowID+"/parallel-qa", nil, client.Options{})
+			r, err := toolResult(out, err)
+			return r, nil, err
+		})
+	}
 	for _, t := range []struct{ name, path, cap, description string }{
 		{"task_create", "tasks", "tasks", "Create an authorized task with fixed input and saved idempotency key. Does not claim its seat or approve its output."},
 		{"task_assign", "tasks/assign", "tasks", "Conditionally assign an existing task under current coordinator permissions. Preserve round, expected revision and original key."},

@@ -213,6 +213,37 @@ func (i *Instance) captureBackup(ctx context.Context, rec *backupRecord, opts Ba
 		return err
 	}
 	defer end()
+	m := &rec.Manifest
+	if err = i.freezeBackup(c, rec.Destination, m, opts, func() error {
+		// Publish the source pin before a capture can outlive maintenance.
+		if e := writeBackupJSON(i.backupRecordPath(m.BackupID), rec); e != nil {
+			return e
+		}
+		if opts.fault != nil {
+			return opts.fault("pin_persisted")
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	m.State = "copying"
+	if err = writeBackupJSON(filepath.Join(rec.Destination, "manifest.json"), m); err != nil {
+		return err
+	}
+	if err = writeBackupJSON(i.backupRecordPath(m.BackupID), rec); err != nil {
+		return err
+	}
+	if opts.fault != nil {
+		return opts.fault("common_point_captured")
+	}
+	return nil
+}
+
+// freezeBackup inventories and verifies live CAS and materializes the four
+// databases and mutable files under the caller's exclusive maintenance window.
+// beforeFiles runs after CAS has been hashed, before allocating the snapshots.
+func (i *Instance) freezeBackup(c context.Context, destination string, m *BackupManifest, opts BackupOptions, beforeFiles func() error) error {
+	var err error
 	if opts.CheckDestination != nil {
 		if err = opts.CheckDestination(c); err != nil {
 			return err
@@ -229,7 +260,6 @@ func (i *Instance) captureBackup(ctx context.Context, rec *backupRecord, opts Ba
 			return errors.New("operations: secret directory overlaps a captured file area")
 		}
 	}
-	m := &rec.Manifest
 	marker := i.Marker()
 	m.InstanceID = marker.InstanceID
 	m.RecoveryEpoch = marker.RecoveryEpoch
@@ -245,13 +275,12 @@ func (i *Instance) captureBackup(ctx context.Context, rec *backupRecord, opts Ba
 		return err
 	}
 	defer src.Close()
-	dst, err := os.OpenRoot(rec.Destination)
+	dst, err := os.OpenRoot(destination)
 	if err != nil {
 		return err
 	}
 	defer dst.Close()
-	// Enumerate and hash immutable roots while writers are stopped. Persist the
-	// full pin before taking snapshots and before allowing a future GC to run.
+	// Enumerate and hash immutable roots while writers are stopped.
 	err = fs.WalkDir(src.FS(), "blobs", func(p string, d fs.DirEntry, e error) error {
 		if errors.Is(e, fs.ErrNotExist) && p == "blobs" {
 			return fs.SkipDir
@@ -276,20 +305,15 @@ func (i *Instance) captureBackup(ctx context.Context, rec *backupRecord, opts Ba
 	if err != nil {
 		return err
 	}
-	if err = writeBackupJSON(i.backupRecordPath(m.BackupID), rec); err != nil {
+	if err = beforeFiles(); err != nil {
 		return err
-	}
-	if opts.fault != nil {
-		if err = opts.fault("pin_persisted"); err != nil {
-			return err
-		}
 	}
 	if err = dst.MkdirAll("db", 0o700); err != nil {
 		return err
 	}
 	for _, name := range authoritative {
 		file := "db/" + string(name) + ".db"
-		target := filepath.Join(rec.Destination, filepath.FromSlash(file))
+		target := filepath.Join(destination, filepath.FromSlash(file))
 		// VACUUM INTO includes WAL-visible committed pages and emits a standalone
 		// snapshot; four invocations share the same process-wide write barrier.
 		if _, err = i.DB(name).ExecContext(c, "VACUUM INTO ?", target); err != nil {
@@ -318,7 +342,7 @@ func (i *Instance) captureBackup(ctx context.Context, rec *backupRecord, opts Ba
 		m.Matrix.Databases[name] = st.Applied
 		m.Files = append(m.Files, f)
 	}
-	if err = fsutil.SyncDir(filepath.Join(rec.Destination, "db")); err != nil {
+	if err = fsutil.SyncDir(filepath.Join(destination, "db")); err != nil {
 		return err
 	}
 	// These are file-owner roots, not a recursive copy of the instance: secrets,
@@ -351,16 +375,6 @@ func (i *Instance) captureBackup(ctx context.Context, rec *backupRecord, opts Ba
 		}
 	}
 	slices.SortFunc(m.Files, func(a, b BackupFile) int { return strings.Compare(a.Path, b.Path) })
-	m.State = "copying"
-	if err = writeBackupJSON(filepath.Join(rec.Destination, "manifest.json"), m); err != nil {
-		return err
-	}
-	if err = writeBackupJSON(i.backupRecordPath(m.BackupID), rec); err != nil {
-		return err
-	}
-	if opts.fault != nil {
-		return opts.fault("common_point_captured")
-	}
 	return nil
 }
 
@@ -538,6 +552,12 @@ func VerifyBackup(ctx context.Context, dir string) (BackupManifest, error) {
 }
 
 func verifyBackupContents(ctx context.Context, dir string, m BackupManifest) error {
+	return verifyFrozenBackup(ctx, dir, m, nil)
+}
+
+// A capture using separately owned immutable objects can supply their verifier;
+// the inventory, mutable bytes and SQLite checks are identical to a full backup.
+func verifyFrozenBackup(ctx context.Context, dir string, m BackupManifest, verifyBlob func(BackupFile) error) error {
 	raw, err := json.Marshal(m)
 	if err != nil {
 		return err
@@ -589,6 +609,12 @@ func verifyBackupContents(ctx context.Context, dir string, m BackupManifest) err
 		}
 		if first == "db" && !slices.Contains([]string{"db/main.db", "db/ledger.db", "db/runtime.db", "db/events.db"}, f.Path) {
 			return errors.New("operations: invalid database entry")
+		}
+		if first == "blobs" && verifyBlob != nil {
+			if err := verifyBlob(f); err != nil {
+				return err
+			}
+			continue
 		}
 		got, err := hashBackupFile(ctx, root, f.Stored)
 		if err != nil {

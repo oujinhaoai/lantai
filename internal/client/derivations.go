@@ -43,6 +43,7 @@ type DerivationInput struct {
 	Workset     *WorksetInput     `json:"workset,omitempty"`
 	Edge        int               `json:"edge,omitempty"`
 	ComparePath string            `json:"compare_path,omitempty"`
+	SampleIndex *int              `json:"sample_index,omitempty"`
 }
 type DerivationProof struct {
 	FixedVersionRef
@@ -208,7 +209,7 @@ func selectDerivationFile(m derivationManifest, path string, limit int64) (Input
 	return InputFile{}, errcode.New(errcode.NotFound, "exact selected file absent from manifest")
 }
 
-func (c *Client) downloadDerivationFile(ctx context.Context, m derivationManifest, f InputFile, purpose, rootPath string, root *os.Root, relative string, limit int64) ([]byte, error) {
+func (c *Client) openDerivationFile(ctx context.Context, m derivationManifest, f InputFile, purpose, rootPath string, root *os.Root, relative string) (*os.File, error) {
 	if err := checkWorksetTarget(root, relative, false); err != nil {
 		return nil, err
 	}
@@ -229,7 +230,11 @@ func (c *Client) downloadDerivationFile(ctx context.Context, m derivationManifes
 	if err = c.downloadRoot(ctx, DownloadGrant{URL: link.URL, SHA256: link.SHA256, Size: link.Size, Path: link.Path}, root, relative); err != nil {
 		return nil, err
 	}
-	file, err := root.Open(filepath.FromSlash(relative))
+	return root.Open(filepath.FromSlash(relative))
+}
+
+func (c *Client) downloadDerivationFile(ctx context.Context, m derivationManifest, f InputFile, purpose, rootPath string, root *os.Root, relative string, limit int64) ([]byte, error) {
+	file, err := c.openDerivationFile(ctx, m, f, purpose, rootPath, root, relative)
 	if err != nil {
 		return nil, err
 	}
@@ -242,6 +247,36 @@ func (c *Client) downloadDerivationFile(ctx context.Context, m derivationManifes
 		return nil, errcode.New(errcode.HashMismatch, "selected local bytes changed")
 	}
 	return raw, nil
+}
+
+func readDerivationWaveform(ctx context.Context, file *os.File, f InputFile, sampleIndex *int) (assettools.Waveform, error) {
+	checkSize := func() error {
+		st, err := file.Stat()
+		if err != nil {
+			return err
+		}
+		if !st.Mode().IsRegular() || st.Size() != f.Size {
+			return errcode.New(errcode.HashMismatch, "selected local WAV changed size or type")
+		}
+		return nil
+	}
+	if err := checkSize(); err != nil {
+		return assettools.Waveform{}, err
+	}
+	actual := digest.NewHasher()
+	// Hash exactly the bytes parsed (including skipped chunks), not a separate
+	// pass that could verify different bytes if the local copy changes.
+	out, err := assettools.PCMWaveform(ctx, io.TeeReader(file, actual), f.Size, sampleIndex)
+	if err != nil {
+		return assettools.Waveform{}, err
+	}
+	if actual.Size() != f.Size || actual.Hex() != f.SHA256 {
+		return assettools.Waveform{}, errcode.New(errcode.HashMismatch, "selected local WAV bytes changed")
+	}
+	if err := checkSize(); err != nil {
+		return assettools.Waveform{}, err
+	}
+	return out, nil
 }
 
 // DeriveTo publishes only to an already pinned, caller-selected private output.
@@ -282,6 +317,9 @@ func (c *Client) DeriveTo(ctx context.Context, in DerivationInput, directory str
 	format := "application/json"
 	if in.Action != "image_compare" && in.ComparePath != "" {
 		return out, worksetInvalid("compare_path is only accepted for image_compare")
+	}
+	if in.SampleIndex != nil && (in.Action != "wav_waveform" || *in.SampleIndex < 0) {
+		return out, worksetInvalid("nonnegative sample_index is only accepted for wav_waveform")
 	}
 	if in.Action == "image_compare" {
 		if in.Purpose != "archive_review" || in.Before == nil || in.After == nil || in.Source != nil || in.Workset != nil || in.ComparePath == "" ||
@@ -472,9 +510,12 @@ func (c *Client) DeriveTo(ctx context.Context, in DerivationInput, directory str
 		if err != nil {
 			return out, err
 		}
-		raw, err := c.downloadDerivationFile(ctx, m, selected, in.Purpose, rootPath, root, selected.Path, limit)
-		if err != nil {
-			return out, err
+		var raw []byte
+		if in.Action != "wav_waveform" {
+			raw, err = c.downloadDerivationFile(ctx, m, selected, in.Purpose, rootPath, root, selected.Path, limit)
+			if err != nil {
+				return out, err
+			}
 		}
 		out.Inputs = append(out.Inputs, derivationProof(m, []InputFile{selected}))
 		m.files = []InputFile{selected}
@@ -492,14 +533,26 @@ func (c *Client) DeriveTo(ctx context.Context, in DerivationInput, directory str
 			out.Parameters["orientation"] = "decoded_pixels"
 			format = "image/png"
 		} else if in.Action == "wav_waveform" {
-			var waveform assettools.Waveform
-			waveform, err = assettools.PCM16Waveform(ctx, raw)
-			if err == nil {
-				artifact, err = json.Marshal(waveform)
-				out.Parameters["bins"] = len(waveform.Bins)
-				out.Parameters["sample_rate"] = waveform.SampleRate
-				out.Parameters["channels"] = waveform.Channels
-				out.Parameters["frames"] = waveform.Frames
+			file, err := c.openDerivationFile(ctx, m, selected, in.Purpose, rootPath, root, selected.Path)
+			if err != nil {
+				return out, err
+			}
+			waveform, parseErr := readDerivationWaveform(ctx, file, selected, in.SampleIndex)
+			_ = file.Close()
+			if parseErr != nil {
+				return out, parseErr
+			}
+			artifact, err = json.Marshal(waveform)
+			if err != nil {
+				return out, err
+			}
+			out.Parameters["bins"] = len(waveform.Bins)
+			out.Parameters["sample_rate"] = waveform.SampleRate
+			out.Parameters["channels"] = waveform.Channels
+			out.Parameters["frames"] = waveform.Frames
+			out.Parameters["bits_per_sample"] = waveform.BitsPerSample
+			if waveform.SelectedSample != nil {
+				out.Parameters["selected_sample"] = waveform.SelectedSample
 			}
 		} else {
 			var wireframe assettools.Wireframe

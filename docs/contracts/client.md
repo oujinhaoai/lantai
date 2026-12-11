@@ -163,7 +163,7 @@ lantai search candidates --project PROJECT_ID --mode similar --query '雨夜街�
 lantai search candidates --project PROJECT_ID --mode similar --similar-to ASSET_ID
 ```
 
-沿用公共 server/session 参数。MCP 对应 `resource_candidates`（project_id、mode、query 或 similar_to，tags、asset_type、limit）。响应带 method、score、complete/truncated、state、固定版本引用；只在同一项目内经实时权限及权利核对的安全著录上匹配。候选扫描至多 512 个投影身份，返回至多 20 条；`truncated=true` 不可当成全项目排名或完整工作集，`complete=true` 也不是索引已追上全部业务事件的保证。返回的 `character_ngrams/v1` 是纯本机字面 n-gram 相似，并非真实语义模型。需进一步通过精确版本读取和用途核对取用。细节见[查询投影](query.md#单项目候选检索后续首切片)。
+沿用公共 server/session 参数。MCP 对应 `resource_candidates`（project_id、mode、query 或 similar_to，tags、asset_type、limit）。响应带 method、score、complete/truncated、state、固定版本引用；只在同一项目内经实时权限及权利核对的安全著录上匹配。每次覆盖至多 16,384 个投影身份，返回至多 20 条；`truncated=true` 不可当成全项目排名或完整工作集，`complete=true` 也不是索引已追上全部业务事件的保证。新著录词可能等待投影追赶。`character_ngrams/v1` 是本机字面 n-gram 相似，并非语义模型。需进一步通过精确版本读取和用途核对取用。细节见[查询投影](query.md#单项目候选检索)。
 
 ## 精确拉取与中断恢复
 

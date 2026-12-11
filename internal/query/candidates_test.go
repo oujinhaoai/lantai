@@ -132,16 +132,16 @@ func TestCandidateCurrentMetadataRightsAndIndexRebuild(t *testing.T) {
 	}
 }
 
-func TestCandidateBoundedIncompleteAndValidation(t *testing.T) {
+func TestCandidateBeyondOldBudgetAndValidation(t *testing.T) {
 	f := setup(t)
-	for range candidateScanLimit + 1 {
+	for range candidateDirectLimit + 1 {
 		f.add(f.project, "合成雨夜")
 	}
 	f.build()
 	req := CandidateRequest{Who: f.who, Filter: Filter{ProjectID: f.project, Text: "雨夜"}, Mode: "terms", Limit: 3}
 	got, err := f.s.Candidates(t.Context(), req)
-	if err != nil || got.Complete || !got.Truncated || len(got.Items) != 3 {
-		t.Fatal("scan bounds not explicit", got, err)
+	if err != nil || !got.Complete || got.Truncated || len(got.Items) != 3 {
+		t.Fatal("old budget or Top-K clipped projection coverage", got, err)
 	}
 	if !slices.IsSortedFunc(got.Items, func(a, b Candidate) int { return strings.Compare(string(a.AssetID), string(b.AssetID)) }) {
 		t.Fatal("ties not deterministic")

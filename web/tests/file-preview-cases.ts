@@ -620,6 +620,11 @@ export function registerFilePreviewCases(test: typeof baseTest) {
     page,
     request,
   }) => {
+    test.skip(
+      process.env.LANTAI_PREVIEW_MOCKS === "1" &&
+        process.env.LANTAI_PREVIEW_MOCK_HTTPS !== "1",
+      "requires HTTPS origin for verified bytes",
+    );
     const assets = await login(page, request);
     const purposes: string[] = [];
     page.on("request", (r) => {
@@ -630,16 +635,18 @@ export function registerFilePreviewCases(test: typeof baseTest) {
     await expect(
       page.getByRole("button", { name: "生成音频波形" }),
     ).toBeEnabled();
+    await page.getByLabel("样本索引（从 0 开始，可选）").fill("24017");
     expect(purposes).toHaveLength(0);
     await page.getByRole("button", { name: "生成音频波形" }).click();
+    await expect(page.getByRole("img", { name: "WAV 峰值概览" })).toBeVisible();
+    await expect(page.getByText(/48000 Hz · 2 声道 · PCM24/)).toBeVisible();
     await expect(
-      page.getByRole("img", { name: "PCM16 音频峰值波形" }),
+      page.getByText(/所选样本 24017.*24017\/48000 秒.*8388607、-8388608/),
     ).toBeVisible();
-    await expect(page.getByText(/8000 Hz · 1 声道/)).toBeVisible();
     await page.getByRole("button", { name: "关闭本地预览" }).click();
-    await expect(
-      page.getByRole("img", { name: "PCM16 音频峰值波形" }),
-    ).toHaveCount(0);
+    await expect(page.getByRole("img", { name: "WAV 峰值概览" })).toHaveCount(
+      0,
+    );
     await open(page, assets.model);
     await page.getByRole("button", { name: "读取并显示 GLB 线框" }).click();
     await expect(
@@ -670,9 +677,9 @@ export function registerFilePreviewCases(test: typeof baseTest) {
     await expect(
       page.getByRole("region", { name: "WAV 音频波形" }).getByRole("alert"),
     ).toBeVisible();
-    await expect(
-      page.getByRole("img", { name: "PCM16 音频峰值波形" }),
-    ).toHaveCount(0);
+    await expect(page.getByRole("img", { name: "WAV 峰值概览" })).toHaveCount(
+      0,
+    );
   });
 
   test("fixed image versions compare authorized common path without modifying either version", async ({

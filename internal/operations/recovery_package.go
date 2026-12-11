@@ -148,13 +148,9 @@ func writeRecoveryPackage(ctx context.Context, snapshot, target string, keyID id
 		p.Files = append(p.Files, RecoveryPackageFile{Path: "snapshot/" + name, Size: f.Size, SHA256: f.SHA256})
 	}
 	p.Files = append(p.Files, RecoveryPackageFile{Path: recoveryKeyPath, Size: int64(key.Len()), SHA256: recoveryDigest(key.Bytes())})
-	header, err := json.Marshal(p)
+	header, err := encodeRecoveryHeader(p)
 	if err != nil {
 		return zero, err
-	}
-	header, err = canonjson.Canonicalize(header)
-	if err != nil || len(header) > recoveryHeaderLimit {
-		return zero, errors.New("recovery package: manifest too large")
 	}
 	stage = "reconcile"
 	if _, err = os.Lstat(target); err == nil {
@@ -201,15 +197,9 @@ func writeRecoveryPackage(ctx context.Context, snapshot, target string, keyID id
 	// The exact size is known before allocating a second full copy. Existing
 	// complete staging can be reused only for the canonical per-job output.
 	stage = "capacity"
-	expectedSize := int64(len(recoveryMagic) + 8 + len(header) + 32)
-	for _, item := range p.Files {
-		if item.Size < 0 || item.Size > recoverySizeLimit-expectedSize {
-			return zero, errors.New("recovery package: exceeds size limit")
-		}
-		expectedSize += item.Size
-	}
-	if len(p.Files) > 100000 {
-		return zero, errors.New("recovery package: exceeds entry limit")
+	expectedSize, err := recoveryPackageSize(header, p.Files)
+	if err != nil {
+		return zero, err
 	}
 	resumeStaging := target == RecoveryPackagePath(snapshot)
 	if resumeStaging {
@@ -375,6 +365,32 @@ func readRecoveryHeader(f *os.File) (RecoveryPackageInfo, int64, error) {
 	return parseRecoveryHeader(f, st.Size())
 }
 
+func encodeRecoveryHeader(p RecoveryPackageManifest) ([]byte, error) {
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return nil, err
+	}
+	header, err := canonjson.Canonicalize(raw)
+	if err != nil || len(header) > recoveryHeaderLimit {
+		return nil, errors.New("recovery package: manifest too large")
+	}
+	return header, nil
+}
+
+func recoveryPackageSize(header []byte, entries []RecoveryPackageFile) (int64, error) {
+	size := int64(len(recoveryMagic) + 8 + len(header) + sha256.Size)
+	for _, item := range entries {
+		if item.Size < 0 || item.Size > recoverySizeLimit-size {
+			return 0, errors.New("recovery package: exceeds size limit")
+		}
+		size += item.Size
+	}
+	if len(entries) > 100000 {
+		return 0, errors.New("recovery package: exceeds entry limit")
+	}
+	return size, nil
+}
+
 // parseRecoveryHeader also validates a retained original package prefix.
 func parseRecoveryHeader(r io.Reader, totalSize int64) (RecoveryPackageInfo, int64, error) {
 	var info RecoveryPackageInfo
@@ -482,7 +498,6 @@ func verifyRecoveryFile(ctx context.Context, f *os.File) (RecoveryPackageInfo, i
 // Verify both inventories without extracting or trusting the package's own
 // hashes as an identity proof. SQLite and owner checks still run on restore.
 func verifyRecoveryInventory(f *os.File, info RecoveryPackageInfo, offset int64) error {
-	entries := map[string]RecoveryPackageFile{}
 	var raw, complete []byte
 	for _, item := range info.Manifest.Files {
 		if item.Path == "snapshot/manifest.json" || item.Path == "snapshot/COMPLETE" {
@@ -503,8 +518,15 @@ func verifyRecoveryInventory(f *os.File, info RecoveryPackageInfo, offset int64)
 				complete = b
 			}
 		}
-		entries[item.Path] = item
 		offset += item.Size
+	}
+	return verifyRecoverySnapshotInventory(info, raw, complete)
+}
+
+func verifyRecoverySnapshotInventory(info RecoveryPackageInfo, raw, complete []byte) error {
+	entries := make(map[string]RecoveryPackageFile, len(info.Manifest.Files))
+	for _, item := range info.Manifest.Files {
+		entries[item.Path] = item
 	}
 	var m BackupManifest
 	if _, err := decodeBackupJSON(bytes.NewReader(raw), &m); err != nil {

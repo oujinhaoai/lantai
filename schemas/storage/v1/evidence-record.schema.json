@@ -6,6 +6,9 @@
   "type": "object",
   "additionalProperties": false,
   "required": ["contract", "record_id", "project_id", "asset_id", "version_id", "manifest_digest", "kind", "payload", "author_id", "created_at"],
+  "dependentSchemas": {
+    "qa_attempt_id": { "properties": { "kind": { "const": "qa_report" } } }
+  },
   "properties": {
     "contract": { "const": "lantai.evidence-record/v1" },
     "record_id": { "$ref": "../../common/v1/defs.schema.json#/$defs/ulid" },
@@ -19,6 +22,10 @@
       "pattern": "^[a-z][a-z0-9_]{0,63}$"
     },
     "payload_schema": { "$ref": "../../common/v1/defs.schema.json#/$defs/contract_id" },
+    "qa_attempt_id": {
+      "$ref": "../../common/v1/defs.schema.json#/$defs/ulid",
+      "description": "由核心在并行 qa_report 接受时固定的质检 Attempt，不是 payload.flow 的制作 Attempt。旧记录可省略。"
+    },
     "payload": { "type": "object" },
     "producer": { "$ref": "../../common/v1/defs.schema.json#/$defs/producer_ref" },
     "author_id": { "$ref": "../../common/v1/defs.schema.json#/$defs/ulid" },

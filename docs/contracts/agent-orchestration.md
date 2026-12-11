@@ -6,7 +6,7 @@
 | 领域 | 新增正式 MCP 入口 |
 | --- | --- |
 | Task | task_create、task_assign、task_answer、task_cancel、task_reconcile、task_complete、task_rework、task_attempts |
-| Flow | flow_list、flow_start、flow_pause、flow_resume、flow_cancel、flow_retry、flow_retry_command、flow_dispatch |
+| Flow | flow_list、flow_start、flow_pause、flow_resume、flow_cancel、flow_retry、flow_retry_command、flow_dispatch、flow_qa_read（[并行质检摘要](parallel-qa.md#只读汇总)） |
 | TaskRun | run_capabilities、run_cancel、run_reconcile |
 | Job/Node | job_list、job_run、job_cancel、job_retry、job_reconcile、node_observe |
 

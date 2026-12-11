@@ -46,6 +46,7 @@
 | 完整包离线聚合诊断 | `go run ./cmd/lantai backup-package-status -snapshot <selected-complete-snapshot-directory>`；[诊断与续传](recovery-package.md) |
 | 只读完整备份复用评估 | `go run ./cmd/lantai backup-evaluate -baseline <earlier-complete.lantai> -candidate <later-complete.lantai>`；[估算与边界](design/incremental-backup-evaluation.md) |
 | 离线共享备份点及独立全量导出 | `go run ./cmd/lantai backup-store import -store <private-dir> -package <complete.lantai>`；`go run ./cmd/lantai backup-store export -store <private-dir> -backup-id <original-id> -package <private-export-dir>/point.lantai`；[首切片边界](design/incremental-backup-evaluation.md#已实现的离线共享存储首切片) |
+| 在线增量合成验证（macOS/Linux，本机私有临时目录） | `go test -race -count=1 -v -tags lantai_incremental_experiment ./internal/operations ./internal/application -run '^TestOnlineIncremental'`；[A/B/C 与合成手动入口](design/incremental-backup-evaluation.md#合成-abc-与手动管理验证) |
 | 共同备份与完整校验 | `go run ./cmd/lantai backup -home <数据根> -destination <空备份目录>`；`go run ./cmd/lantai backup-verify -backup <备份目录>` |
 | 空目录恢复（保持维护状态） | `go run ./cmd/lantai restore -home <空目录> -backup <完整备份> -key-dir <单独恢复的原密钥目录>` |
 | 领域核验 / 恢复分派 / 索引重建 | `go run ./cmd/lantai fsck -home <数据根>`；`recover`；`reindex` |
@@ -54,6 +55,7 @@
 | 在线互斥备份、排空、取消、恢复与本机 CLI | `go test -race ./internal/application ./internal/operations ./cmd/lantai -run '^TestOnlineBackup|^TestBackupRetainsCaller' -count=1` |
 | 管理备份、每日计划、认证和原卷恢复 | `go test -race ./internal/application ./internal/identity ./internal/transport/httpapi ./tests/integration -run 'Backup' -count=1`；浏览器：`npm test --prefix web -- backups.spec.ts` |
 | 下载链接、实际 CLI/stdio MCP 下载到隔离恢复 | `go test -race ./tests/integration -run TestDownloadLinksCLIAndMCPToIsolatedRestore -count=1`；只用临时合成数据，不依赖生产实例 |
+| 影视 WAV 概览与样本核读 | `go test -v -run '^TestPCM' -bench BenchmarkPCM24StemWaveform -benchmem ./internal/assettools`；`go test -race -v -count=1 -run '^TestAgentBoundedAssetDerivationsActualBytes$' ./tests/integration`；`npm run test:unit --prefix web`。Blender/ComfyUI 原生回交另见[显式合成续做](testing/asset-native-continuation.md) |
 | 共同备份恢复与 CLI 集成 | `go test -run TestCommonBackup ./tests/integration/`；`go test -run TestLocalBackupRestoreCommandLifecycle ./cmd/lantai/` |
 | 真实 Caddy HTTPS 模板隔离验证 | `LANTAI_TEST_CADDY=<已校验的caddy绝对路径> go test -run TestCaddySingleHTTPSGateway -v ./deploy/` |
 | 单管理员本机离线恢复（交互式） | `go run ./cmd/lantai recover-admin -home <数据根> -admin <名称>` |
@@ -63,11 +65,14 @@
 | 提交定点子进程强杀与恢复矩阵（原生运行；可保存 JSON 证据） | `go test ./tests/integration -run '^TestCommitCrashMatrix$' -count=1 -v`；详见[故障矩阵驱动](testing/commit-fault-matrix.md) |
 | 提交文件错误、非法路径与无权威孤立目录 | `go test ./tests/integration -run '^TestCommit(FileFaultMatrix\|RejectsUnsafeManifestBeforeWriting\|OrphansNeverCreateAuthority)$' -count=1 -v` |
 | 台账/事件/查询单元与故障验证 | `go test ./internal/ledger ./internal/provenance ./internal/events ./internal/query` |
+| 中文候选检索、独立穷举与 REST/CLI/MCP | `go test -count=1 -v ./internal/query -run '^TestCandidate'`；`go test -count=1 -v ./tests/integration -run '^TestAgentResourceClients$'`；[合成覆盖与实测](testing/candidate-search.md) |
 | T03/T04 真模块集成 | `go test -run 'TestLedgerEvents\|TestPersonalRead' ./tests/integration/` |
 | M2 T01/T02 领域适配与失败场景 | `go test ./internal/identity ./internal/storage ./internal/catalog ./internal/contract/schema -run 'TestHuman\|TestMilestone\|TestLifecycle\|TestGC\|TestContext\|TestExamples'` |
 | MCP 对象输入边界与四客户端上传/备份/恢复（合成隔离实例） | `go test -race -count=1 -run '^TestMCPPush(InputContract\|FourClientRestore)$' ./tests/integration` |
 | 人审目标冻结、返工与批次 REST/CLI | `go test -race ./tests/integration -run '^TestRemoteReview' -count=1 -v`；[验证边界与证据](testing/review-acceptance.md) |
+| 固定并行质检、返工重开、回执重放及真人显式发布 | `go test -race ./internal/workflow ./tests/integration -run '^(TestParallelQA\|TestM2FlowCreate)' -count=1 -v`；[并行质检](contracts/parallel-qa.md) |
 | T06/T07 真实模块联调 | `go test ./tests/integration -run 'Test(M2Manual\|M2Job\|M2Real\|RemoteM2)' -count=1` |
+| 单文稿 Runner、原状态续办与独立下载 | `go test ./tests/integration -run '^TestSelectedTextProductionRunner$' -count=1 -v`；[隔离 Hermes 合成探针](contracts/production-runner.md#开发验证)须额外显式指定已有 Python 与可信源码副本，不联通供应商 |
 | T09 一次性宿主、包治理、熔断与插件 SDK（构建合成 fixture 并真实起进程） | `go test ./internal/extensions/... ./sdk/go/... -count=1` |
 | T09 真实模块贯通与本机命令/MCP | `go test ./tests/integration -run 'TestM2Extension\|TestRemoteExtension\|TestM2Business\|TestM2Governance' -count=1` |
 | 扩展治理/重启与宿主超时回收 | `go test -race ./tests/integration ./internal/extensions -run '^TestM2GovernanceRealScopesProbeAndRestart$\|^TestOneShotTimeoutAndCancelReclaimProcessTree$' -count=1`；治理用例使用常规夹具预算，专门超时/取消用例仍验证进程树回收 |
@@ -170,7 +175,7 @@ CI 结果来自 2026-09-27 首次运行（提交 `985fa0f`，GitHub 托管的 `u
 
 存储传输开发机实测（2026-09-27，同上环境，macOS 系统临时目录）：`LANTAI_TEST_LARGE_MB=1024` 的续传测试上传 1 073 754 169 字节（17 个 64 MiB 分片，第三片中途断开后只补传缺的 15 片）、分两段 Range 下载，整件 SHA-256 一致；最终复跑上传约 2.5 秒、全程约 3.1 秒，传输期间堆占用增长约 3.6 MiB（默认 32 MiB 规模约 1.6 MiB），不随文件大小线性增长。提交定点强杀、文件错误与原生句柄/跨卷/小容量满卷驱动见[提交故障矩阵](testing/commit-fault-matrix.md)。错误注入、真实进程终止、原生文件语义和断电分别记证据；现有结果不代表 TEST-M1-06 三平台全部通过。
 
-容量与性能：最终性能取决于部署环境的系统与硬件。1 万资产 / 5 万版本公共合成集的查询、写入、重建与库增长基线，以及接口 p95 等阈值，只在实际部署环境测量；开发机只用小规模合成集做正确性回归，测得的时延与吞吐不作为基线或阈值。
+容量与性能：最终性能取决于部署环境的系统与硬件。1 万资产 / 5 万版本公共合成集的查询、写入、重建与库增长基线，以及接口 p95 等阈值，只在实际部署环境测量。开发机[候选检索的 1 万身份](testing/candidate-search.md)是使用合成权威适配的正确性与开销观察，不作为部署基线或阈值。
 
 M2 的 T01/T02 适配接口、存储迁移与接线边界见[协作适配契约](contracts/collaboration-foundation.md)。到期清除与 GC 由 T08 调度器执行，`serve` 中默认关闭，需在 `config.yaml` 设置 `lifecycle.scheduler: true`，见[生命周期调度](contracts/lifecycle-scheduler.md)；扩展包导入、启用、探测、熔断和 `lantai ext` 见[扩展包治理](contracts/extension-governance.md)。
 

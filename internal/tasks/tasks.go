@@ -80,6 +80,8 @@ type Contexts interface {
 // Steps 由 workflow 实现：流程创建的任务必须对应一个仍在推进的业务步骤。
 type Steps interface {
 	VerifyStepTask(ctx context.Context, project, flow, step ids.ID, spec digest.Digest) error
+	IsParallelQA(ctx context.Context, flow ids.ID) (bool, error)
+	VerifyRework(ctx context.Context, task Task, subject ledger.ReviewFlow, kind string, authority ids.ID) error
 }
 
 type Deps struct {

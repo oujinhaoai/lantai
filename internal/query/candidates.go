@@ -20,7 +20,6 @@ import (
 )
 
 const (
-	candidateScanLimit   = 512
 	candidateResultLimit = 20
 	TermMethod           = "literal_terms/v1"
 	SimilarityMethod     = "character_ngrams/v1"
@@ -53,11 +52,9 @@ type CandidatePage struct {
 	State     State       `json:"state"`
 }
 
-// Candidate discovery is restricted to one explicit authorized project. It
-// reads at most 512 indexed identities, rechecks each current version's
-// authoritative visibility and description before ranking, and never counts
-// or ranks hidden data. A projection can lag, so completion is relative to
-// the scanned index generation, not proof of an exhaustive authoritative set.
+// Candidates uses a bounded, single-project projection to locate identities.
+// The current authoritative version and description decide visibility and
+// ranking. Completion describes projection coverage, not authority freshness.
 func (s *Service) Candidates(ctx context.Context, req CandidateRequest) (CandidatePage, error) {
 	var out CandidatePage
 	if !utf8.ValidString(req.Filter.Text) {
@@ -102,14 +99,14 @@ func (s *Service) Candidates(ctx context.Context, req CandidateRequest) (Candida
 			return out, errcode.New(errcode.NotFound, "")
 		}
 	}
-	st, err := s.State(lctx)
+	st, gramsReady, err := readIndexState(lctx, s.db)
 	if err != nil {
 		return out, err
 	}
-	if st.Generation == 0 {
+	if st.Generation == 0 || !gramsReady {
 		return out, expired("index requires a full rebuild")
 	}
-	out = CandidatePage{Items: []Candidate{}, State: st, Complete: true}
+	out = CandidatePage{Items: []Candidate{}, State: st}
 	source := f.Text
 	if req.SimilarTo != "" {
 		var version ids.ID
@@ -135,33 +132,12 @@ func (s *Service) Candidates(ctx context.Context, req CandidateRequest) (Candida
 		return CandidatePage{}, err
 	}
 	out.Method = ranker.method
-	type indexed struct{ asset, version ids.ID }
-	indexedAssets := make([]indexed, 0, candidateScanLimit+1)
-	rows, err := s.db.QueryContext(lctx, `SELECT asset_id, latest_version_id FROM query_assets WHERE project_id=? ORDER BY asset_id LIMIT ?`, f.ProjectID, candidateScanLimit+1)
+	indexedAssets, truncated, err := s.candidateIdentities(lctx, f.ProjectID, ranker, req.SimilarTo)
 	if err != nil {
 		return CandidatePage{}, err
 	}
-	for rows.Next() {
-		var row indexed
-		if err := rows.Scan(&row.asset, &row.version); err != nil {
-			rows.Close()
-			return CandidatePage{}, err
-		}
-		indexedAssets = append(indexedAssets, row)
-	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
-		return CandidatePage{}, err
-	}
-	if len(indexedAssets) > candidateScanLimit {
-		out.Complete, out.Truncated = false, true
-		indexedAssets = indexedAssets[:candidateScanLimit]
-	}
+	out.Complete, out.Truncated = !truncated, truncated
 	for _, indexed := range indexedAssets {
-		if indexed.asset == req.SimilarTo {
-			continue
-		}
 		item, ok, err := s.currentCandidate(lctx, req.Who, f.ProjectID, indexed.asset, indexed.version)
 		if err != nil {
 			return CandidatePage{}, err
@@ -223,7 +199,11 @@ func newLexicalRanker(mode, text string) (lexicalRanker, error) {
 	return lexicalRanker{method: SimilarityMethod, grams: ngrams(terms)}, nil
 }
 func lexicalWords(text string) []string {
-	return strings.FieldsFunc(strings.ToLower(norm.NFC.String(text)), func(r rune) bool {
+	return lexicalParts(strings.ToLower(norm.NFC.String(text)))
+}
+
+func lexicalParts(text string) []string {
+	return strings.FieldsFunc(text, func(r rune) bool {
 		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !unicode.IsMark(r)
 	})
 }
@@ -270,7 +250,7 @@ func (r lexicalRanker) score(i Item) int {
 	}
 	// Each description has existing size limits; bound the scoring input
 	// independently of its number of tags/subjects.
-	doc := ngrams(lexicalWords(takeRunes(lexicalCandidateText(i), 8192)))
+	doc := ngrams(lexicalWords(boundedSimilarityText(i)))
 	qWeight, dWeight, shared := 0, 0, 0
 	longQuery, longMatch := false, false
 	for gram, w := range r.grams {
@@ -289,6 +269,8 @@ func (r lexicalRanker) score(i Item) int {
 	}
 	return max(1, 2000*shared/(qWeight+dWeight))
 }
+
+func boundedSimilarityText(i Item) string { return takeRunes(lexicalCandidateText(i), 8192) }
 
 // Prefer concise title and tags when applying bounded similarity input.
 func lexicalCandidateText(i Item) string {

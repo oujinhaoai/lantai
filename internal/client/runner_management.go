@@ -7,18 +7,20 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	ax "github.com/oujinhaoai/lantai/internal/agent_execution"
-	ae "github.com/oujinhaoai/lantai/internal/contract/agentexec"
-	dc "github.com/oujinhaoai/lantai/internal/contract/device"
-	"github.com/oujinhaoai/lantai/internal/contract/errcode"
-	"github.com/oujinhaoai/lantai/internal/contract/execution"
-	"github.com/oujinhaoai/lantai/internal/contract/ids"
-	"github.com/oujinhaoai/lantai/internal/tasks"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"time"
+
+	ax "github.com/oujinhaoai/lantai/internal/agent_execution"
+	ae "github.com/oujinhaoai/lantai/internal/contract/agentexec"
+	dc "github.com/oujinhaoai/lantai/internal/contract/device"
+	"github.com/oujinhaoai/lantai/internal/contract/digest"
+	"github.com/oujinhaoai/lantai/internal/contract/errcode"
+	"github.com/oujinhaoai/lantai/internal/contract/execution"
+	"github.com/oujinhaoai/lantai/internal/contract/ids"
+	"github.com/oujinhaoai/lantai/internal/tasks"
 )
 
 const runnerListLimit = 20
@@ -62,6 +64,9 @@ func queueSelection(v tasks.View) string {
 		return "outside_text_runner_scope"
 	}
 	if v.Task.State == "todo" && v.Seat.State == "open" {
+		if v.Seat.LastLeaseFence != 0 {
+			return "inspect_original_runner_or_manual_state"
+		}
 		return "manual_selection_candidate"
 	}
 	return "not_open"
@@ -176,27 +181,30 @@ func (c *Client) RunnerNodes(ctx context.Context, project, after ids.ID, limit i
 }
 
 type RunnerStatus struct {
-	Schema               string           `json:"schema"`
-	ProjectID            ids.ID           `json:"project_id"`
-	TaskID               ids.ID           `json:"task_id"`
-	TaskRevision         int64            `json:"task_revision"`
-	TaskState            string           `json:"task_state"`
-	SeatState            string           `json:"seat_state"`
-	LocalPhase           string           `json:"local_phase"`
-	PendingCommand       bool             `json:"pending_command"`
-	LocalAttemptID       ids.ID           `json:"local_attempt_id,omitempty"`
-	ServerAttemptID      ids.ID           `json:"server_attempt_id,omitempty"`
-	RunID                ids.ID           `json:"run_id"`
-	RunVisibility        string           `json:"run_visibility"`
-	RunState             string           `json:"run_state,omitempty"`
-	ServerUsage          *ae.BudgetUsage  `json:"server_usage,omitempty"`
-	BudgetLimits         *ae.BudgetLimits `json:"budget_limits,omitempty"`
-	TerminationConfirmed bool             `json:"termination_confirmed"`
-	UnresolvedEffects    int              `json:"unresolved_effects"`
-	Checkpoints          int              `json:"checkpoints"`
-	HumanInputs          int              `json:"human_inputs"`
-	Guidance             string           `json:"guidance"`
-	ReadOnly             bool             `json:"read_only"`
+	Schema               string                `json:"schema"`
+	ProjectID            ids.ID                `json:"project_id"`
+	TaskID               ids.ID                `json:"task_id"`
+	TaskRevision         int64                 `json:"task_revision"`
+	TaskState            string                `json:"task_state"`
+	SeatState            string                `json:"seat_state"`
+	LocalPhase           string                `json:"local_phase"`
+	PendingCommand       bool                  `json:"pending_command"`
+	LocalAttemptID       ids.ID                `json:"local_attempt_id,omitempty"`
+	ServerAttemptID      ids.ID                `json:"server_attempt_id,omitempty"`
+	RunID                ids.ID                `json:"run_id"`
+	RunVisibility        string                `json:"run_visibility"`
+	RunState             string                `json:"run_state,omitempty"`
+	PlanDigest           digest.Digest         `json:"plan_digest,omitempty"`
+	ResultDigest         digest.Digest         `json:"result_digest,omitempty"`
+	Observation          *TextModelObservation `json:"model_observation,omitempty"`
+	ServerUsage          *ae.BudgetUsage       `json:"server_usage,omitempty"`
+	BudgetLimits         *ae.BudgetLimits      `json:"budget_limits,omitempty"`
+	TerminationConfirmed bool                  `json:"termination_confirmed"`
+	UnresolvedEffects    int                   `json:"unresolved_effects"`
+	Checkpoints          int                   `json:"checkpoints"`
+	HumanInputs          int                   `json:"human_inputs"`
+	Guidance             string                `json:"guidance"`
+	ReadOnly             bool                  `json:"read_only"`
 }
 
 // Status does not take a write lock or create paths. Atomic private state
@@ -272,6 +280,11 @@ func (c *Client) InspectTextRunner(ctx context.Context, dir string) (RunnerStatu
 	}
 	out.RunVisibility = "observed"
 	out.RunState = string(run.Run.State)
+	out.PlanDigest = j.PlanDigest
+	if run.Result != nil {
+		out.ResultDigest = run.Result.ResultDigest
+	}
+	out.Observation = j.Observation
 	out.ServerUsage = &run.Usage
 	out.BudgetLimits = &run.Profile.BudgetLimits
 	out.TerminationConfirmed = run.Run.Termination.Confirmed
@@ -284,6 +297,8 @@ func (c *Client) InspectTextRunner(ctx context.Context, dir string) (RunnerStatu
 		out.Guidance = "await_human_review"
 	} else if j.Phase == "checkpointed" {
 		out.Guidance = "operator_review_original_checkpoint_and_budget"
+	} else if j.Phase == "success-progress" || j.Phase == "push" || j.Phase == "candidate" || j.Phase == "seal" || j.Phase == "submit" {
+		out.Guidance = "continue_original_state_no_model_redispatch"
 	}
 	return out, nil
 }

@@ -12,7 +12,7 @@ func (a *adapter) derivationTools(has func(string) bool) {
 	if !has("exact_read") || a.workspace == "" {
 		return
 	}
-	mcp.AddTool(a.s, &mcp.Tool{Name: "asset_derive", Description: "From explicit private input_file, derive a bounded exact-version file comparison, PNG image thumbnail/proxy or two-version side-by-side PNG, PCM16 WAV peaks, OBJ/embedded GLB structure/SVG or fixed-workset TAR. Recheck current source grants/purpose and actual SHA bytes, even with cached files. Input purpose must be archive_review for previews/comparison or raw_export for TAR; never fallback. Saves immutable private artifact_file and receipt output_file outside directory. No upload, source edit, external material fetch, native app, human proof or permission change."}, func(ctx context.Context, _ *mcp.CallToolRequest, in struct {
+	mcp.AddTool(a.s, &mcp.Tool{Name: "asset_derive", Description: "From explicit private input_file, derive a bounded exact-version file comparison, PNG thumbnail/proxy or two-version PNG, PCM16/24 WAV peak overview (32 MiB; optional zero-based sample_index for one frame of PCM values), OBJ/embedded GLB structure/SVG or fixed-workset TAR. Recheck current source grants/purpose and actual SHA bytes, even with cached files. Input purpose must be archive_review for previews/comparison or raw_export for TAR; never fallback. Saves immutable private artifact_file and receipt output_file outside directory. No upload, source edit, external material fetch, native app, human proof or permission change."}, func(ctx context.Context, _ *mcp.CallToolRequest, in struct {
 		InputFile    string `json:"input_file"`
 		Directory    string `json:"directory"`
 		ArtifactFile string `json:"artifact_file"`

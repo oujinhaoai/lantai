@@ -14,3 +14,4 @@ ffmpeg -f lavfi -i 'testsrc2=size=1600x1000:rate=1' -frames:v 1 -threads 1 -map_
 `wide.png` 为 1600×1000 的合成测试图，用于预览侧栏连续缩放与大图等比缩小回归；不含真实素材。
 
 - `triangle.glb`：合成 glTF 2.0 内嵌单三角网格，三个 float32 XYZ 顶点、三个 uint16 索引；无纹理、材质、外部 URI 或真实素材。
+- `PCM24Stereo`（此目录 Go 夹具；Web 测试生成相同字节）：48 kHz 立体声，4 秒普通 PCM24、80 秒 extensible PCM24。在零基样本帧 24017 放置左声道 +8388607、右声道 -8388608，其他帧静音。大文件在测试中生成，不入库；不用 FFmpeg 生成或解码这些 WAV。实际输入 SHA 与首个脉冲所在区间由测试核对。

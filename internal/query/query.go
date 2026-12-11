@@ -151,11 +151,17 @@ type State struct {
 	RebuildStart int64 `json:"rebuild_start"`
 }
 
-func readState(ctx context.Context, q commands.DBTX) (State, error) {
+func readIndexState(ctx context.Context, q commands.DBTX) (State, bool, error) {
 	var st State
-	err := q.QueryRowContext(ctx, `SELECT generation, high_water, rebuild_start FROM query_state WHERE singleton=1`).Scan(&st.Generation, &st.HighWater, &st.RebuildStart)
+	var gramsReady bool
+	err := q.QueryRowContext(ctx, `SELECT generation, high_water, rebuild_start, candidate_grams_ready FROM query_state WHERE singleton=1`).Scan(&st.Generation, &st.HighWater, &st.RebuildStart, &gramsReady)
+	return st, gramsReady, err
+}
+func readState(ctx context.Context, q commands.DBTX) (State, error) {
+	st, _, err := readIndexState(ctx, q)
 	return st, err
 }
+
 func (s *Service) State(ctx context.Context) (State, error) { return readState(ctx, s.db) }
 
 // Item 是安全的目录摘要，不含 uses、路径细节、许可证据或自由格式来源元数据。

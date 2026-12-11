@@ -3,11 +3,11 @@ package application
 import (
 	"context"
 	"errors"
-	"github.com/oujinhaoai/lantai/internal/contract/ids"
 	"io"
 	"path/filepath"
 
 	"github.com/oujinhaoai/lantai/internal/commands"
+	"github.com/oujinhaoai/lantai/internal/contract/ids"
 	"github.com/oujinhaoai/lantai/internal/identity/masterkey"
 	"github.com/oujinhaoai/lantai/internal/operations"
 )
@@ -45,9 +45,31 @@ func (a *App) Backup(ctx context.Context, opts operations.BackupOptions) (manife
 }
 
 func (a *App) backupComplete(ctx context.Context, opts operations.BackupOptions) (operations.BackupManifest, error) {
-	keyID, err := a.Identity.RecoveryKeyID(ctx)
+	opts, err := a.backupCaptureOptions(ctx, opts)
 	if err != nil {
 		return operations.BackupManifest{}, err
+	}
+	manifest, err := a.Instance.Backup(ctx, opts)
+	if err != nil {
+		return manifest, err
+	}
+	info, err := writeCompleteBackup(ctx, a.Instance, manifest, opts.KeyID, func(w io.Writer) error { return a.Identity.WriteBackupRecoveryMaterial(ctx, w) }, opts.CheckDestination)
+	if err != nil {
+		return manifest, err
+	}
+	manifest.RecoveryPackage = &info
+	through, ok := manifest.Watermarks["events"]
+	if !ok {
+		return manifest, errors.New("application: backup has no captured event watermark")
+	}
+	err = a.Maintenance(ctx, func(c context.Context) error { return a.Events.ConfirmBackup(c, through) })
+	return manifest, err
+}
+
+func (a *App) backupCaptureOptions(ctx context.Context, opts operations.BackupOptions) (operations.BackupOptions, error) {
+	keyID, err := a.Identity.RecoveryKeyID(ctx)
+	if err != nil {
+		return opts, err
 	}
 	opts.KeyID = keyID
 	opts.Check = func(c context.Context) error {
@@ -70,21 +92,7 @@ func (a *App) backupComplete(ctx context.Context, opts operations.BackupOptions)
 		}
 		return map[string]int64{"events": m.HighWater, "audit": m.AuditThrough, "pruned": m.PrunedThrough}, nil
 	}
-	manifest, err := a.Instance.Backup(ctx, opts)
-	if err != nil {
-		return manifest, err
-	}
-	info, err := writeCompleteBackup(ctx, a.Instance, manifest, keyID, func(w io.Writer) error { return a.Identity.WriteBackupRecoveryMaterial(ctx, w) }, opts.CheckDestination)
-	if err != nil {
-		return manifest, err
-	}
-	manifest.RecoveryPackage = &info
-	through, ok := manifest.Watermarks["events"]
-	if !ok {
-		return manifest, errors.New("application: backup has no captured event watermark")
-	}
-	err = a.Maintenance(ctx, func(c context.Context) error { return a.Events.ConfirmBackup(c, through) })
-	return manifest, err
+	return opts, nil
 }
 
 // BackupBeforeUpgrade captures an offline, migration-pending instance without

@@ -74,7 +74,7 @@ func (h *Handler) meta(w http.ResponseWriter, r *http.Request, _ authz.Context) 
 		capabilities = append(capabilities, "tasks")
 	}
 	if h.deps.Flows != nil {
-		capabilities = append(capabilities, "manual_flows")
+		capabilities = append(capabilities, "manual_flows", "parallel_qa_read")
 	}
 	if h.deps.Execution != nil {
 		capabilities = append(capabilities, "manual_cli_execution")

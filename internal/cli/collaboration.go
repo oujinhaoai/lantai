@@ -98,6 +98,13 @@ func collaborationCommand(ctx context.Context, c *client.Client, command, action
 				return client.Response{}, usage("--id is required")
 			}
 			path = base + "/" + segment(o.id)
+		case "qa":
+			if command == "flow" {
+				if !ids.ID(o.id).Valid() {
+					return client.Response{}, usage("--id flow ULID is required")
+				}
+				path = base + "/" + segment(o.id) + "/parallel-qa"
+			}
 		case "attempts":
 			if command == "task" && o.id != "" {
 				path = base + "/" + segment(o.id) + "/attempts"

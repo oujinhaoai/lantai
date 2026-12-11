@@ -577,6 +577,18 @@
       "classification": "cli_mcp"
     },
     {
+      "id": "getFlowsIdParallelQA",
+      "route": "GET /api/v1/flows/{id}/parallel-qa",
+      "cli": [
+        "flow qa"
+      ],
+      "mcp": [
+        "flow_qa_read"
+      ],
+      "skill": [],
+      "classification": "cli_mcp"
+    },
+    {
       "id": "getHumanGrantsId",
       "route": "GET /api/v1/human/grants/{id}",
       "cli": [
