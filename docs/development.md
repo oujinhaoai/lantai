@@ -64,6 +64,7 @@
 | 提交定点子进程强杀与恢复矩阵（原生运行；可保存 JSON 证据） | `go test ./tests/integration -run '^TestCommitCrashMatrix$' -count=1 -v`；详见[故障矩阵驱动](testing/commit-fault-matrix.md) |
 | 提交文件错误、非法路径与无权威孤立目录 | `go test ./tests/integration -run '^TestCommit(FileFaultMatrix\|RejectsUnsafeManifestBeforeWriting\|OrphansNeverCreateAuthority)$' -count=1 -v` |
 | 台账/事件/查询单元与故障验证 | `go test ./internal/ledger ./internal/provenance ./internal/events ./internal/query` |
+| 中文候选检索、独立穷举与 REST/CLI/MCP | `go test -count=1 -v ./internal/query -run '^TestCandidate'`；`go test -count=1 -v ./tests/integration -run '^TestAgentResourceClients$'`；[合成覆盖与实测](testing/candidate-search.md) |
 | T03/T04 真模块集成 | `go test -run 'TestLedgerEvents\|TestPersonalRead' ./tests/integration/` |
 | M2 T01/T02 领域适配与失败场景 | `go test ./internal/identity ./internal/storage ./internal/catalog ./internal/contract/schema -run 'TestHuman\|TestMilestone\|TestLifecycle\|TestGC\|TestContext\|TestExamples'` |
 | MCP 对象输入边界与四客户端上传/备份/恢复（合成隔离实例） | `go test -race -count=1 -run '^TestMCPPush(InputContract\|FourClientRestore)$' ./tests/integration` |
@@ -173,7 +174,7 @@ CI 结果来自 2026-09-27 首次运行（提交 `985fa0f`，GitHub 托管的 `u
 
 存储传输开发机实测（2026-09-27，同上环境，macOS 系统临时目录）：`LANTAI_TEST_LARGE_MB=1024` 的续传测试上传 1 073 754 169 字节（17 个 64 MiB 分片，第三片中途断开后只补传缺的 15 片）、分两段 Range 下载，整件 SHA-256 一致；最终复跑上传约 2.5 秒、全程约 3.1 秒，传输期间堆占用增长约 3.6 MiB（默认 32 MiB 规模约 1.6 MiB），不随文件大小线性增长。提交定点强杀、文件错误与原生句柄/跨卷/小容量满卷驱动见[提交故障矩阵](testing/commit-fault-matrix.md)。错误注入、真实进程终止、原生文件语义和断电分别记证据；现有结果不代表 TEST-M1-06 三平台全部通过。
 
-容量与性能：最终性能取决于部署环境的系统与硬件。1 万资产 / 5 万版本公共合成集的查询、写入、重建与库增长基线，以及接口 p95 等阈值，只在实际部署环境测量；开发机只用小规模合成集做正确性回归，测得的时延与吞吐不作为基线或阈值。
+容量与性能：最终性能取决于部署环境的系统与硬件。1 万资产 / 5 万版本公共合成集的查询、写入、重建与库增长基线，以及接口 p95 等阈值，只在实际部署环境测量。开发机[候选检索的 1 万身份](testing/candidate-search.md)是使用合成权威适配的正确性与开销观察，不作为部署基线或阈值。
 
 M2 的 T01/T02 适配接口、存储迁移与接线边界见[协作适配契约](contracts/collaboration-foundation.md)。到期清除与 GC 由 T08 调度器执行，`serve` 中默认关闭，需在 `config.yaml` 设置 `lifecycle.scheduler: true`，见[生命周期调度](contracts/lifecycle-scheduler.md)；扩展包导入、启用、探测、熔断和 `lantai ext` 见[扩展包治理](contracts/extension-governance.md)。
 

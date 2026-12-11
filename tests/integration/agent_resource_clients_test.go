@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -52,7 +54,7 @@ func TestAgentResourceClients(t *testing.T) {
 	}
 	defer c.Close()
 	work := t.TempDir()
-	source := []byte("synthetic Agent resource bytes\n")
+	source := []byte("synthetic Agent resource bytes 孤立正文\n")
 	if err = os.WriteFile(filepath.Join(work, "选择素材.txt"), source, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -112,12 +114,12 @@ func TestAgentResourceClients(t *testing.T) {
 	}
 	current := call("resource_current", map[string]any{"asset_id": asset}, false)
 	revision := current["description"].(map[string]any)["revision"].(float64)
-	patch := map[string]any{"asset_id": asset, "if_match": fmt.Sprintf("\"%.0f\"", revision), "idempotency_key": "stable-metadata-change", "request": map[string]any{"title": "Agent updated 雨夜 街巷", "profile": map[string]any{"schema": client.AssetProfileSchema, "business_state": "active", "characters": []string{"Alice"}}}}
+	patch := map[string]any{"asset_id": asset, "if_match": fmt.Sprintf("\"%.0f\"", revision), "idempotency_key": "stable-metadata-change", "request": map[string]any{"title": "Agent updated 雨夜 街巷 兰台镜头剧本", "profile": map[string]any{"schema": client.AssetProfileSchema, "business_state": "active", "characters": []string{"Alice"}}}}
 	call("metadata_set", patch, false)
 	call("metadata_set", patch, false)
 	updated := call("resource_current", map[string]any{"asset_id": asset}, false)
 	desc := updated["description"].(map[string]any)
-	if desc["title"] != "Agent updated 雨夜 街巷" || !bytes.Contains(mustJSON(updated), []byte("1234567890123")) {
+	if desc["title"] != "Agent updated 雨夜 街巷 兰台镜头剧本" || !bytes.Contains(mustJSON(updated), []byte("1234567890123")) {
 		t.Fatal("conditional profile update lost unknown extra", updated)
 	}
 	patch["idempotency_key"] = "new-intent-stale-revision"
@@ -129,10 +131,31 @@ func TestAgentResourceClients(t *testing.T) {
 	if _, err := app.Query.Rebuild(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	candidateArgs := map[string]any{"project_id": e.project.ProjectID, "mode": "terms", "query": "雨夜，街巷", "tags": []string{"exact", "cafe\u0301"}, "limit": 5}
+	const candidateTerms = "兰，镜头；剧本"
+	candidateArgs := map[string]any{"project_id": e.project.ProjectID, "mode": "terms", "query": candidateTerms, "tags": []string{"exact", "cafe\u0301"}, "limit": 5}
 	candidates := call("resource_candidates", candidateArgs, false)
-	if candidates["method"] != query.TermMethod || candidates["complete"] != true || !bytes.Contains(mustJSON(candidates), []byte(version)) {
+	if candidates["method"] != query.TermMethod || candidates["complete"] != true || candidates["truncated"] != false || !bytes.Contains(mustJSON(candidates), []byte(version)) {
 		t.Fatal("MCP Chinese terms missing exact authorized version", candidates)
+	}
+	var mcpPage query.CandidatePage
+	if err := json.Unmarshal(mustJSON(candidates), &mcpPage); err != nil {
+		t.Fatal(err)
+	}
+	q, err := client.CandidateSearchQuery(client.AssetFilter{ProjectID: string(e.project.ProjectID), Text: candidateTerms, Tags: []string{"exact", "cafe\u0301"}}, "terms", "", 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := c.Do(t.Context(), http.MethodGet, "/api/v1/search/candidates?"+q.Encode(), nil, client.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var restPage query.CandidatePage
+	if err := response.Decode(&restPage); err != nil || restPage.Method != mcpPage.Method || !restPage.Complete || restPage.Truncated || !slices.Equal(restPage.Items, mcpPage.Items) {
+		t.Fatal("REST and MCP candidate results differ", restPage, mcpPage, err)
+	}
+	bodyOnly := call("resource_candidates", map[string]any{"project_id": e.project.ProjectID, "mode": "terms", "query": "孤立正文", "limit": 5}, false)
+	if len(bodyOnly["items"].([]any)) != 0 {
+		t.Fatal("source body must not be searched", bodyOnly)
 	}
 	similarity := call("resource_candidates", map[string]any{"project_id": e.project.ProjectID, "mode": "similar", "query": "雨夜街巷", "limit": 5}, false)
 	if similarity["method"] != query.SimilarityMethod || !bytes.Contains(mustJSON(similarity), []byte(version)) {
@@ -159,7 +182,7 @@ func TestAgentResourceClients(t *testing.T) {
 	// Compare the formal CLI history and current-rights entry points.
 	sessionPath := filepath.Join(work, "cli-session.json")
 	writeJSON(t, sessionPath, map[string]any{"schema": "lantai.client-session/v1", "origin": origin, "token": session.Token})
-	for _, args := range [][]string{{"versions", "--asset", asset}, {"rights", "show", "--asset", asset, "--version", version}, {"search", "candidates", "--project", string(e.project.ProjectID), "--mode", "terms", "--query", "雨夜 街巷", "--tag", "exact", "--limit", "5"}} {
+	for _, args := range [][]string{{"versions", "--asset", asset}, {"rights", "show", "--asset", asset, "--version", version}, {"search", "candidates", "--project", string(e.project.ProjectID), "--mode", "terms", "--query", candidateTerms, "--tag", "exact", "--tag", "cafe\u0301", "--limit", "5"}} {
 		var out, stderr bytes.Buffer
 		argv := append(args, "--server", origin, "--allow-http", "--session-file", sessionPath)
 		if exit := cli.Run(t.Context(), argv, &out, &stderr); exit != 0 {
@@ -167,6 +190,12 @@ func TestAgentResourceClients(t *testing.T) {
 		}
 		if !bytes.Contains(out.Bytes(), []byte(version)) {
 			t.Fatal("CLI lost exact version", out.String())
+		}
+		if args[0] == "search" {
+			var cliPage query.CandidatePage
+			if err := json.Unmarshal(out.Bytes(), &cliPage); err != nil || cliPage.Method != restPage.Method || !cliPage.Complete || cliPage.Truncated || !slices.Equal(cliPage.Items, restPage.Items) {
+				t.Fatal("CLI and REST candidate results differ", cliPage, restPage, err)
+			}
 		}
 	}
 	// The active index may still contain this asset. Lifecycle authority

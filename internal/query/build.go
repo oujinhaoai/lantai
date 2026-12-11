@@ -275,7 +275,7 @@ func (s *Service) Rebuild(ctx context.Context) (State, error) {
 	if err != nil {
 		return State{}, err
 	}
-	for _, table := range []string{"query_assets", "query_relations", "query_revisions", "query_processed_events"} {
+	for _, table := range []string{"query_candidate_grams", "query_assets", "query_relations", "query_revisions", "query_processed_events"} {
 		if _, err = tx.ExecContext(lctx, `DELETE FROM `+table); err != nil {
 			return State{}, err
 		}
@@ -296,7 +296,7 @@ func (s *Service) Rebuild(ctx context.Context) (State, error) {
 		}
 	}
 	st := State{Generation: old.Generation + 1, HighWater: end, RebuildStart: start}
-	if _, err = tx.ExecContext(lctx, `UPDATE query_state SET generation=?,high_water=?,rebuild_start=? WHERE singleton=1`, st.Generation, st.HighWater, st.RebuildStart); err != nil {
+	if _, err = tx.ExecContext(lctx, `UPDATE query_state SET generation=?,high_water=?,rebuild_start=?,candidate_grams_ready=1 WHERE singleton=1`, st.Generation, st.HighWater, st.RebuildStart); err != nil {
 		return State{}, err
 	}
 	if err = tx.Commit(); err != nil {
@@ -322,8 +322,8 @@ func (s *Service) CatchUp(ctx context.Context) (State, error) {
 	if err != nil {
 		return State{}, err
 	}
-	st, err := s.State(lctx)
-	if err == nil && st.Generation == 0 {
+	st, gramsReady, err := readIndexState(lctx, s.db)
+	if err == nil && (st.Generation == 0 || !gramsReady) {
 		err = expired("index requires a full rebuild")
 	}
 	var end int64
@@ -467,6 +467,9 @@ func putSeen(ctx context.Context, tx *sql.Tx, e events.Entry) error {
 	return err
 }
 func deleteProjection(ctx context.Context, tx *sql.Tx, asset ids.ID) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM query_candidate_grams WHERE asset_id=?`, asset); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM query_relations WHERE source_asset_id=?`, asset); err != nil {
 		return err
 	}
@@ -481,7 +484,11 @@ func putProjection(ctx context.Context, tx *sql.Tx, p projection) error {
 	if err = deleteProjection(ctx, tx, p.Item.AssetID); err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO query_assets(asset_id,project_id,latest_version_id,document_json,search_text) VALUES(?,?,?,?,?)`, p.Item.AssetID, p.Item.ProjectID, p.Item.VersionID, raw, searchText(p.Item)); err != nil {
+	text := searchText(p.Item)
+	if _, err = tx.ExecContext(ctx, `INSERT INTO query_assets(asset_id,project_id,latest_version_id,document_json,search_text) VALUES(?,?,?,?,?)`, p.Item.AssetID, p.Item.ProjectID, p.Item.VersionID, raw, text); err != nil {
+		return err
+	}
+	if err = putCandidateGrams(ctx, tx, p.Item, text); err != nil {
 		return err
 	}
 	for _, r := range p.Relations {

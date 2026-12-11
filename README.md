@@ -42,7 +42,7 @@ Windows 审计清单等原子替换对文件占用错误做有界重试，持续
 
 CLI/MCP 会明确提示“文件已提交、初始著录待完成”的部分成功回执，并保留精确版本引用。`ingest` 与著录所需的 `organize` 分别授权；不因著录待完成而自动扩权或新建上传。见[客户端恢复与最小权限](docs/contracts/client.md#文件已提交初始著录未完成)。
 
-显式 `search candidates` / MCP `resource_candidates` 提供单项目中文多词、精确标签和本地 n-gram 相似候选，当前权限、来源限制及删除状态实时复核；返回有界扫描完整性、方法、分数与固定版本引用。仅检索安全著录，不读取原素材正文、不接入真实语义/跨模态模型。见[候选检索](docs/contracts/query.md#单项目候选检索后续首切片)。
+显式 `search candidates` / MCP `resource_candidates` 提供单项目中文多词、精确标签和本机 n-gram 相似候选。可重建的 1–2 字倒排使候选不再限于旧 512 个身份；当前权限、来源限制、删除状态及匹配结果仍按权威事实复核。返回投影覆盖标志、方法、分数与固定版本引用，不读取原素材正文，也不接入语义或跨模态模型。见[候选检索](docs/contracts/query.md#单项目候选检索)。
 
 `lantai asset` 提供素材画像适配、授权分页后的精确标签交集查找、固定版本工作集，以及显式清单的 `import plan/apply/verify`。计划只读并列出未选资料；apply 复用原上传/提交状态，verify 在独立目录逐文件比对。`references plan/copy/rollback` 为明确选中的笔记生成可审阅改链和独立回退副本，保留声明的切换后固定版本清单。角色、来源和业务状态是普通著录，历史“已通过”不会转成核心审定或发布事实。追加版本保留各自画像快照，当前著录另走条件更新。见[素材管理操作](docs/contracts/asset-workflows.md)、[画像与组合查找](docs/contracts/asset-profile.md)和[固定工作集](docs/contracts/workset.md)。这些客户端能力不自动执行工程、迁移真实目录或替代整馆灾备；真实迁移仍需目标环境与恢复验收。
 
