@@ -89,7 +89,7 @@ MCP 补充任务管理、显式 Flow 派发、Run 取消/对账、Job 操作与�
 
 新增 `asset metadata plan/apply` 与对应 MCP 批量著录工具：逐资产冻结原 revision/patch，复用原条件 PATCH 和独立稳定 key，保留部分/冲突并重读核验当前结果；见[批量著录](docs/contracts/metadata-batches.md)。
 
-固定业务 Flow 另提供显式版本 2+ 的[并行质检汇合](docs/contracts/parallel-qa.md)：2–4 个独立 checker 分支、全结束后返工或全通过后真人审定；旧顺序定义及显式派发维持不变。
+固定业务 Flow 提供显式版本 2+ 的[并行质检汇合](docs/contracts/parallel-qa.md)：2–4 个独立 checker 席位，报告绑定固定候选版本和质检 Attempt。全部合法结案后才可返工或提交真人审定，未知分支保留待对账。`lantai flow qa` / MCP `flow_qa_read` 只读本轮汇合；旧顺序定义、显式派发和发布权限不变。
 
 显式本机 `runner comfy` 提供[固定素材 ComfyUI 生产回收](docs/contracts/comfy-production.md) 首切片：固定工作集、单次渲染 attempt、对账、技术质检与来源绑定入藏；`runner comfy-status` 只读原 attempt。可选已授权登记与 boot 证据不证明远程节点身份或未执行；归档幂等不等同渲染去重，v0.47.0 合成支持、实际模型/GPU/跨机另验。
 

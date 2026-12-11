@@ -284,12 +284,25 @@ func (w *Service) Pause(ctx context.Context, who authz.Context, key string, in F
 }
 
 func (w *Service) Resume(ctx context.Context, who authz.Context, key string, in FlowRef) (Result, error) {
-	return w.manage(ctx, who, key, "workflow.resume", in, in, nil, func(ctx context.Context, tx *sql.Tx, r *flowRow) ([]note, error) {
+	var f facts
+	return w.manage(ctx, who, key, "workflow.resume", in, in, func(ctx context.Context, r flowRow) error {
+		if r.flow.State != "paused" || !r.meta.Definition.ParallelQA || !r.parallelQAResult().ready {
+			return nil
+		}
+		var err error
+		f, err = w.prefetch(ctx, &r, nil)
+		return err
+	}, func(ctx context.Context, tx *sql.Tx, r *flowRow) ([]note, error) {
 		if r.flow.State != "paused" {
 			return nil, stateErr("flow_not_paused")
 		}
 		r.flow.State, r.meta.PauseReason = "running", ""
-		return []note{{"flow.resumed", map[string]any{"reason": in.Reason}}}, nil
+		notes := []note{{"flow.resumed", map[string]any{"reason": in.Reason}}}
+		if r.meta.Definition.ParallelQA {
+			joined, err := w.joinParallelQA(ctx, tx, r, f)
+			return append(notes, joined...), err
+		}
+		return notes, nil
 	})
 }
 

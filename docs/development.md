@@ -68,6 +68,7 @@
 | M2 T01/T02 领域适配与失败场景 | `go test ./internal/identity ./internal/storage ./internal/catalog ./internal/contract/schema -run 'TestHuman\|TestMilestone\|TestLifecycle\|TestGC\|TestContext\|TestExamples'` |
 | MCP 对象输入边界与四客户端上传/备份/恢复（合成隔离实例） | `go test -race -count=1 -run '^TestMCPPush(InputContract\|FourClientRestore)$' ./tests/integration` |
 | 人审目标冻结、返工与批次 REST/CLI | `go test -race ./tests/integration -run '^TestRemoteReview' -count=1 -v`；[验证边界与证据](testing/review-acceptance.md) |
+| 固定并行质检、返工重开、回执重放及真人显式发布 | `go test -race ./internal/workflow ./tests/integration -run '^(TestParallelQA\|TestM2FlowCreate)' -count=1 -v`；[并行质检](contracts/parallel-qa.md) |
 | T06/T07 真实模块联调 | `go test ./tests/integration -run 'Test(M2Manual\|M2Job\|M2Real\|RemoteM2)' -count=1` |
 | 单文稿 Runner、原状态续办与独立下载 | `go test ./tests/integration -run '^TestSelectedTextProductionRunner$' -count=1 -v`；[隔离 Hermes 合成探针](contracts/production-runner.md#开发验证)须额外显式指定已有 Python 与可信源码副本，不联通供应商 |
 | T09 一次性宿主、包治理、熔断与插件 SDK（构建合成 fixture 并真实起进程） | `go test ./internal/extensions/... ./sdk/go/... -count=1` |

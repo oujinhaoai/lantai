@@ -90,7 +90,7 @@ Collaboration MCP covers inbox acknowledgments, complete resync, review targets,
 
 New `asset metadata plan/apply` and matching MCP tools freeze each selected asset's original revision/patch, reuse conditional PATCH with independent stable keys, retain partial/conflict rows, and freshly verify current results. See [metadata batches](docs/contracts/metadata-batches.md) (Chinese).
 
-Fixed business flows also support [opt-in parallel QA joins](docs/contracts/parallel-qa.md) (Chinese) in definition versions 2+: two to four independent checker branches, all-terminal rework or all-pass human review. Original sequential definitions and explicit dispatch remain unchanged.
+Fixed business flows support [opt-in parallel QA joins](docs/contracts/parallel-qa.md) (Chinese) in definition versions 2+: two to four independent checker seats with reports bound to the exact candidate version and QA attempt. Only settled, valid verdicts can trigger rework or human review; unresolved branches stay pending reconciliation. `lantai flow qa` and MCP `flow_qa_read` show the current join. Sequential definitions, explicit dispatch and publication permissions are unchanged.
 
 The opt-in local `runner comfy` provides [fixed-input ComfyUI production return](docs/contracts/comfy-production.md) (Chinese): fixed worksets, a single recorded render attempt, reconciliation, technical QA and provenance-bound archive. `runner comfy-status` reads the original private attempt; optional authorized registration and boot evidence do not attest a remote node or prove non-execution. Archive idempotency is not render deduplication; v0.47.0 support is synthetic, and real models/GPU/cross-machine execution require separate testing.
 

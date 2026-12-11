@@ -46,6 +46,13 @@ type FlowEvidenceRequirements interface {
 	RequireFlowEvidence(context.Context, authz.Context, commit.Committed, ReviewFlow, []ids.ID) error
 }
 
+// QAReportAttempt verifies report eligibility and returns the exact active QA
+// attempt for parallel reports, or no binding for legacy sequential reports.
+// It is called under the project guard, never inside the ledger transaction.
+type QAReportAttempt interface {
+	BindQAReport(context.Context, authz.Context, commit.Committed, ReviewEvidenceInput) (ids.ID, error)
+}
+
 func (s *FileReviewSources) RequireFlowEvidence(ctx context.Context, who authz.Context, v commit.Committed, f ReviewFlow, ids []ids.ID) error {
 	if x, ok := s.execution.(FlowEvidenceRequirements); ok {
 		return x.RequireFlowEvidence(ctx, who, v, f, ids)
@@ -201,7 +208,7 @@ func (in ReviewEvidenceInput) validate() error {
 	}
 	return nil
 }
-func (s *FileReviewSources) verify(ctx context.Context, who authz.Context, v commit.Committed, in ReviewEvidenceInput, historical bool, actor ids.ID) error {
+func (s *FileReviewSources) verify(ctx context.Context, who authz.Context, v commit.Committed, in ReviewEvidenceInput, historical bool, actor ids.ID, qaAttempt *ids.ID) error {
 	if err := in.validate(); err != nil {
 		return err
 	}
@@ -236,6 +243,11 @@ func (s *FileReviewSources) verify(ctx context.Context, who authz.Context, v com
 	}
 	if in.QA != nil && who.PrincipalID == v.CommittedBy && !historical {
 		return errcode.New(errcode.SelfReviewForbidden, "")
+	}
+	if x, ok := s.execution.(QAReportAttempt); ok && in.QA != nil && !historical && qaAttempt != nil {
+		var err error
+		*qaAttempt, err = x.BindQAReport(ctx, who, v, in)
+		return err
 	}
 	return s.execution.VerifyEvidence(ctx, who, v, actor, in, historical)
 }
@@ -280,7 +292,8 @@ func (s *FileReviewSources) AppendEvidence(ctx context.Context, who authz.Contex
 		if receipt != nil && receipt.Status == commands.ReceiptSucceeded {
 			return json.Unmarshal(receipt.ResponseSummary, &out)
 		}
-		if err = s.verify(ctx, who, v, in, false, who.PrincipalID); err != nil {
+		var qaAttempt ids.ID
+		if err = s.verify(ctx, who, v, in, false, who.PrincipalID, &qaAttempt); err != nil {
 			return err
 		}
 		result, err := l.store.Accept(ctx, l.db, cmd, commands.StagePrepared, []string{string(v.VersionID)}, func(ctx context.Context, tx *sql.Tx) error {
@@ -292,7 +305,7 @@ func (s *FileReviewSources) AppendEvidence(ctx context.Context, who authz.Contex
 			if err != nil {
 				return err
 			}
-			record = storage.Record{RecordID: id, ProjectID: v.ProjectID, AssetID: v.AssetID, VersionID: v.VersionID, ManifestDigest: v.ManifestDigest, Kind: in.Kind, PayloadSchema: "lantai.review-evidence/v1", Payload: payload, AuthorID: who.PrincipalID, SessionID: who.SessionID, OperationID: cmd.OperationID, CreatedAt: clock.Format(l.clock.Now())}
+			record = storage.Record{RecordID: id, ProjectID: v.ProjectID, AssetID: v.AssetID, VersionID: v.VersionID, ManifestDigest: v.ManifestDigest, Kind: in.Kind, PayloadSchema: "lantai.review-evidence/v1", Payload: payload, AuthorID: who.PrincipalID, SessionID: who.SessionID, QAAttemptID: qaAttempt, OperationID: cmd.OperationID, CreatedAt: clock.Format(l.clock.Now())}
 			if in.Check != nil {
 				record.Producer = &in.Check.Producer
 			}
@@ -309,6 +322,9 @@ func (s *FileReviewSources) AppendEvidence(ctx context.Context, who authz.Contex
 		record, err = readJSON[storage.Record](ctx, l.db, `SELECT record_json FROM ledger_check_prepared WHERE operation_id=?`, cmd.OperationID)
 		if err != nil {
 			return err
+		}
+		if record.QAAttemptID != qaAttempt {
+			return errcode.New(errcode.LeaseStale, "prepared QA report belongs to another attempt")
 		}
 		op, err := l.store.GetOperation(ctx, l.db, cmd.OperationID)
 		if err != nil {
@@ -340,8 +356,12 @@ func (s *FileReviewSources) AppendEvidence(ctx context.Context, who authz.Contex
 		err = json.Unmarshal(receipt.ResponseSummary, &out)
 		return out, err
 	}
-	if err = s.verify(ctx, who, v, in, false, who.PrincipalID); err != nil {
+	var qaAttempt ids.ID
+	if err = s.verify(ctx, who, v, in, false, who.PrincipalID, &qaAttempt); err != nil {
 		return out, err
+	}
+	if record.QAAttemptID != qaAttempt {
+		return out, errcode.New(errcode.LeaseStale, "prepared QA report belongs to another attempt")
 	}
 	raw, err := s.files.ReadRecord(ctx, v.ProjectID, v.AssetID, v.VersionID, record.RecordID)
 	if err != nil {
@@ -419,10 +439,12 @@ func (s *FileReviewSources) Evidence(ctx context.Context, who authz.Context, id 
 	if record.Kind != in.Kind || record.PayloadSchema != "lantai.review-evidence/v1" {
 		return AcceptedEvidence{}, invalid("evidence envelope differs")
 	}
-	if err = s.verify(ctx, who, v, in, true, record.AuthorID); err != nil {
+	if err = s.verify(ctx, who, v, in, true, record.AuthorID, nil); err != nil {
 		return AcceptedEvidence{}, err
 	}
-	return acceptedEvidence(record, in, hash), nil
+	out := acceptedEvidence(record, in, hash)
+	out.QAAttemptID = record.QAAttemptID
+	return out, nil
 }
 
 // CheckApplicable is separate from Evidence: immutable bytes remain readable

@@ -91,6 +91,7 @@ func (h *Handler) executionRoutes(m *http.ServeMux) {
 	if s := h.deps.Flows; s != nil {
 		h.route(m, "GET /api/v1/flows", false, pageEndpoint(s.List, "project_id", func(v workflow.Flow) ids.ID { return v.ID }))
 		h.route(m, "GET /api/v1/flows/{id}", false, readEndpoint(s.Flow))
+		h.route(m, "GET /api/v1/flows/{id}/parallel-qa", false, readEndpoint(s.ParallelQA))
 		h.route(m, "POST /api/v1/flows", false, commandEndpoint(h, s.Start))
 		h.route(m, "POST /api/v1/flows/pause", false, commandEndpoint(h, s.Pause))
 		h.route(m, "POST /api/v1/flows/resume", false, commandEndpoint(h, s.Resume))

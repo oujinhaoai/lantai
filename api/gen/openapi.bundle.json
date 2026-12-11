@@ -10086,6 +10086,9 @@
           "meta": {
             "$ref": "#/components/schemas/M2WorkflowFlowMeta"
           },
+          "parallel_qa": {
+            "$ref": "#/components/schemas/M2WorkflowParallelQAView"
+          },
           "steps": {
             "anyOf": [
               {
@@ -10180,6 +10183,48 @@
         ],
         "type": "object"
       },
+      "M2WorkflowParallelQAView": {
+        "additionalProperties": false,
+        "description": "Read-only status for the current production round, present only on opt-in parallel QA flows. All passed is not a human approval.",
+        "properties": {
+          "branches": {
+            "items": {
+              "$ref": "#/components/schemas/M2WorkflowQABranchView"
+            },
+            "maxItems": 4,
+            "minItems": 2,
+            "type": "array"
+          },
+          "candidate": {
+            "$ref": "#/components/schemas/PermanentRef"
+          },
+          "production_round": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "awaiting_candidate",
+              "collecting",
+              "pending_reconciliation",
+              "blocked",
+              "all_passed",
+              "rework_required",
+              "cancelled"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "production_round",
+          "state",
+          "branches"
+        ],
+        "type": "object"
+      },
       "M2WorkflowProductionRecord": {
         "additionalProperties": false,
         "properties": {
@@ -10220,6 +10265,49 @@
           "evidence",
           "outcome",
           "round"
+        ],
+        "type": "object"
+      },
+      "M2WorkflowQABranchView": {
+        "additionalProperties": false,
+        "properties": {
+          "attempt_id": {
+            "$ref": "#/components/schemas/Ulid"
+          },
+          "authority_operation_id": {
+            "$ref": "#/components/schemas/Ulid"
+          },
+          "checker_id": {
+            "$ref": "#/components/schemas/Ulid"
+          },
+          "criteria_count": {
+            "maximum": 8,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "evidence_id": {
+            "$ref": "#/components/schemas/Ulid"
+          },
+          "seat_id": {
+            "$ref": "#/components/schemas/Ulid"
+          },
+          "state": {
+            "type": "string"
+          },
+          "step_key": {
+            "type": "string"
+          },
+          "step_run_id": {
+            "$ref": "#/components/schemas/Ulid"
+          },
+          "task_id": {
+            "$ref": "#/components/schemas/Ulid"
+          }
+        },
+        "required": [
+          "step_key",
+          "criteria_count",
+          "state"
         ],
         "type": "object"
       },
@@ -15524,6 +15612,40 @@
           }
         },
         "summary": "flows/{id}",
+        "tags": [
+          "collaboration"
+        ]
+      }
+    },
+    "/api/v1/flows/{id}/parallel-qa": {
+      "get": {
+        "operationId": "getFlowsIdParallelQA",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Ulid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/M2WorkflowParallelQAView"
+                }
+              }
+            },
+            "description": "Current round only; same read authorization as the Flow."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Read the current parallel QA join",
         "tags": [
           "collaboration"
         ]

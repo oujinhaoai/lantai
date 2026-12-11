@@ -36,6 +36,7 @@ show/pull --asset ID --version ID（或 --ref lantai://...）；pull --directory
 pull --purpose：archive_review（默认）| reference | production | generative_input | raw_export；用途须经服务端权利与授权校验。
 项目创建、commit、metadata set 必须显式 --idempotency-key KEY；metadata set 还需 --if-match '"REVISION"'。
 协作命令：task | flow | run | job | node | message | review | rights | evidence | trash | human | context | events | resync | inbox。
+并行质检：flow qa --id FLOW_ID 只读当前制作轮次、固定候选和各席位的汇合状态。
 受控文稿：runner text --input PLAN.json --state PRIVATE_DIRECTORY；仅显式选定单文稿任务与隔离本机 Hermes。
 中文候选检索：search candidates --project ID --mode terms|similar --query TEXT（similar 也可用 --similar-to ASSET_ID）[--tag TAG --limit 20]。
 固定 ComfyUI：runner comfy --input PLAN.json --directory ISOLATED_RUNTIME --state PRIVATE_DIRECTORY；相同参数 runner comfy-status 只读已存 attempt。

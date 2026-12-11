@@ -223,10 +223,11 @@ func (w *Service) leaseValid(ctx context.Context, a tasks.Attempt, lastFence int
 
 // FlowView 是按当前读取权限返回的流程完整状态。
 type FlowView struct {
-	Flow     Flow          `json:"flow"`
-	Meta     FlowMeta      `json:"meta"`
-	Steps    []StepView    `json:"steps"`
-	Commands []CommandView `json:"commands"`
+	Flow       Flow            `json:"flow"`
+	Meta       FlowMeta        `json:"meta"`
+	Steps      []StepView      `json:"steps"`
+	Commands   []CommandView   `json:"commands"`
+	ParallelQA *ParallelQAView `json:"parallel_qa,omitempty"`
 }
 type StepView struct {
 	StepRun StepRun  `json:"step_run"`
@@ -243,15 +244,29 @@ type CommandView struct {
 	Payload     json.RawMessage `json:"payload"`
 }
 
-func (w *Service) Flow(ctx context.Context, who authz.Context, id ids.ID) (FlowView, error) {
+func (w *Service) readFlow(ctx context.Context, who authz.Context, id ids.ID) (flowRow, error) {
 	r, err := loadFlow(ctx, w.d.DB, id)
+	if err != nil {
+		return flowRow{}, err
+	}
+	if err = w.authorize(ctx, who, "workflow.read", r.flow.ProjectID, "flow", id); err != nil {
+		return flowRow{}, err
+	}
+	return r, nil
+}
+
+func (w *Service) Flow(ctx context.Context, who authz.Context, id ids.ID) (FlowView, error) {
+	r, err := w.readFlow(ctx, who, id)
 	if err != nil {
 		return FlowView{}, err
 	}
-	if err = w.authorize(ctx, who, "workflow.read", r.flow.ProjectID, "flow", id); err != nil {
-		return FlowView{}, err
-	}
 	out := FlowView{Flow: r.flow, Meta: r.meta, Steps: []StepView{}, Commands: []CommandView{}}
+	if r.meta.Definition.ParallelQA {
+		out.ParallelQA, err = w.parallelQAView(ctx, &r)
+		if err != nil {
+			return FlowView{}, err
+		}
+	}
 	for _, s := range r.steps {
 		out.Steps = append(out.Steps, StepView{StepRun: s.run, Meta: s.meta})
 	}

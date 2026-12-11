@@ -64,10 +64,11 @@ func (w *Service) prefetch(ctx context.Context, r *flowRow, trigger *tasks.View)
 		f.produce = &v
 	}
 	subject := ids.PermanentRef{}
-	if r.meta.Subject != nil {
-		subject = r.meta.Subject.Ref
-	} else if f.produce != nil && f.produce.Task.State == "submitted" && len(f.produce.Task.OutputRefs) == 1 {
+	if f.produce != nil && f.produce.Task.State == "submitted" && len(f.produce.Task.OutputRefs) == 1 &&
+		(r.meta.Subject == nil || f.produce.Meta.Round > r.meta.ProductionRound) {
 		subject = f.produce.Task.OutputRefs[0]
+	} else if r.meta.Subject != nil {
+		subject = r.meta.Subject.Ref
 	}
 	if subject.VersionID != "" {
 		v, err := w.d.Ledger.VersionByID(ctx, subject.VersionID)
@@ -346,6 +347,9 @@ func (w *Service) onTask(ctx context.Context, tx *sql.Tx, r *flowRow, s *stepRow
 		if r.flow.State == "cancelled" || r.flow.State == "failed" {
 			return nil, nil
 		}
+		if r.meta.Definition.ParallelQA && isQABranch(def) {
+			return w.joinParallelQA(ctx, tx, r, f)
+		}
 		return w.fail(r, def.Key+"_task_cancelled"), nil
 	}
 	if s.meta.Ordinal == 0 {
@@ -374,14 +378,17 @@ func (w *Service) onTask(ctx context.Context, tx *sql.Tx, r *flowRow, s *stepRow
 			if s.meta.ProductionRound != r.meta.ProductionRound || !activeFlow(r.flow.State) && r.flow.State != "paused" {
 				return nil, nil
 			}
-			if view.Attempt == nil || !f.qaEvidence.Valid() || !op.Valid() {
-				return w.fail(r, "parallel_qa_missing_authority"), nil
+			verdict := view.Meta.Completion.Verdict
+			if view.Meta.Completion.Kind != "qa" || (verdict != "pass" && verdict != "fail") ||
+				view.Attempt == nil || !f.qaEvidence.Valid() || !op.Valid() {
+				// An old non-terminal completion must not be reinterpreted as failure.
+				return nil, nil
 			}
 			s.meta.QAEvidenceID, s.meta.QAActorID = f.qaEvidence, view.Attempt.PrincipalID
 			s.run.AuthorityOperationID = op
-			s.meta.Outcome = "qa_" + view.Meta.Completion.Verdict
+			s.meta.Outcome = "qa_" + verdict
 			terminal := tc.StepState("failed")
-			if view.Meta.Completion.Verdict == "pass" {
+			if verdict == "pass" {
 				terminal = "completed"
 			}
 			if err := toTerminal(s, terminal); err != nil {
@@ -409,8 +416,12 @@ func (w *Service) onTask(ctx context.Context, tx *sql.Tx, r *flowRow, s *stepRow
 func (w *Service) onProduce(ctx context.Context, tx *sql.Tx, r *flowRow, s *stepRow, view tasks.View, f facts) ([]note, error) {
 	t := view.Task
 	switch {
-	case t.State == "rework" && s.run.State == "waiting" && view.Meta.Round == r.meta.ProductionRound+1:
-		// 返工：本轮以退回结束，新轮次沿用同一任务，输入与历史保留。
+	case s.run.State == "waiting" && view.Meta.Round == r.meta.ProductionRound+1 &&
+		slices.ContainsFunc(view.Meta.History, func(h tasks.RoundOutcome) bool {
+			return h.Round == r.meta.ProductionRound && (h.Outcome == "qa_return" || h.Outcome == "check_return" || h.Outcome == "review_return")
+		}):
+		// Rework may already have been claimed or submitted when its event is read.
+		// The durable task history, not an intermediate task state, proves the return.
 		s.meta.Outcome = "returned"
 		if err := transition(s, "failed"); err != nil {
 			return nil, err
@@ -427,7 +438,8 @@ func (w *Service) onProduce(ctx context.Context, tx *sql.Tx, r *flowRow, s *step
 		if err := bind(ctx, tx, "task", t.ID, r.flow.ID, next.run.ID); err != nil {
 			return nil, err
 		}
-		return []note{{"flow.reworked", map[string]any{"production_round": r.meta.ProductionRound}}}, nil
+		notes, err := w.onProduce(ctx, tx, r, next, view, f)
+		return append([]note{{"flow.reworked", map[string]any{"production_round": r.meta.ProductionRound}}}, notes...), err
 	case t.State == "submitted" && s.run.State == "running" && view.Meta.Round == r.meta.ProductionRound:
 		if len(t.OutputRefs) != 1 || view.Attempt == nil {
 			return w.block(s, r, "production_output_count"), nil

@@ -1,0 +1,40 @@
+{
+  "description": "并行质检证据信封固定实际质检 Attempt，payload.flow 仍引用制作 Attempt",
+  "schema": "lantai.evidence-record/v1",
+  "valid": true,
+  "document": {
+    "contract": "lantai.evidence-record/v1",
+    "record_id": "01J8Z3K4M5N6P7Q8R9S0T100ZE",
+    "project_id": "01J8Z3K4M5N6P7Q8R9S0T100Z9",
+    "asset_id": "01J8Z3K4M5N6P7Q8R9S0T100ZA",
+    "version_id": "01J8Z3K4M5N6P7Q8R9S0T100ZB",
+    "manifest_digest": "sha256:abababababababababababababababababababababababababababababababab",
+    "kind": "qa_report",
+    "qa_attempt_id": "01J8Z3K4M5N6P7Q8R9S0T100ZF",
+    "payload_schema": "lantai.review-evidence/v1",
+    "payload": {
+      "kind": "qa_report",
+      "project_id": "01J8Z3K4M5N6P7Q8R9S0T100Z9",
+      "manifest_digest": "sha256:abababababababababababababababababababababababababababababababab",
+      "ref": {
+        "instance_id": "01J8Z3K4M5N6P7Q8R9S0T100Z8",
+        "asset_id": "01J8Z3K4M5N6P7Q8R9S0T100ZA",
+        "version_id": "01J8Z3K4M5N6P7Q8R9S0T100ZB"
+      },
+      "flow": {
+        "task_id": "01J8Z3K4M5N6P7Q8R9S0T100ZH",
+        "attempt_id": "01J8Z3K4M5N6P7Q8R9S0T100ZJ",
+        "round": 1,
+        "fence": 1
+      },
+      "qa": {
+        "tool": "synthetic-draft-fixture",
+        "tool_version": "1",
+        "observations": "Glossary and chapter names checked in the fictional draft.",
+        "verdict": "pass"
+      }
+    },
+    "author_id": "01J8Z3K4M5N6P7Q8R9S0T100ZD",
+    "created_at": "2026-09-27T10:14:34.123Z"
+  }
+}

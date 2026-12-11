@@ -70,6 +70,7 @@ type ReviewFlow struct {
 // T06 completion/producer provenance and the immutable file's hash. Mere file
 // presence or a worker-supplied result is not acceptance.
 type AcceptedEvidence struct {
+	QAAttemptID    ids.ID                  `json:"-"` // 仅领域接口使用；公开接收回执不变。
 	CheckRunID     ids.ID                  `json:"check_run_id,omitempty"`
 	QAVerdict      string                  `json:"qa_verdict,omitempty"`
 	ID             ids.ID                  `json:"evidence_id"`

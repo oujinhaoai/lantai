@@ -37,6 +37,7 @@ type Record struct {
 	Producer       *Producer       `json:"producer,omitempty"`
 	AuthorID       ids.ID          `json:"author_id"`
 	SessionID      ids.ID          `json:"session_id,omitempty"`
+	QAAttemptID    ids.ID          `json:"qa_attempt_id,omitempty"` // T03 固定的质检 Attempt，不是制作 Attempt。
 	OperationID    ids.ID          `json:"operation_id,omitempty"`
 	Supersedes     ids.ID          `json:"supersedes,omitempty"`
 	// CreatedAt 由写入方给出（UTC 毫秒文本），重试时必须相同，否则视为不同内容。

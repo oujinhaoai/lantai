@@ -30,11 +30,13 @@ type ReworkRequest struct {
 
 // fact 是事务外读取、事务内复核的完成/返工依据。
 type fact struct {
-	kind    string
-	verdict string
-	flow    ledger.ReviewFlow
-	version ids.ID
-	actor   ids.ID
+	kind       string
+	verdict    string
+	flow       ledger.ReviewFlow
+	version    ids.ID
+	actor      ids.ID
+	qaAttempt  ids.ID
+	parallelQA bool
 }
 
 // Complete 按任务类型引用权威事实：制作类需要本轮交付被批准的审定，review
@@ -75,7 +77,7 @@ func (s *Service) Complete(ctx context.Context, who authz.Context, key string, i
 }
 
 func (s *Service) completionFact(ctx context.Context, who authz.Context, r row, op ids.ID) (fact, error) {
-	_, authorities := s.wired()
+	steps, authorities := s.wired()
 	if authorities == nil {
 		return fact{}, errcode.New(errcode.InvalidStateTransition, "review/evidence authority is not configured")
 	}
@@ -100,7 +102,17 @@ func (s *Service) completionFact(ctx context.Context, who authz.Context, r row, 
 				return fact{}, err
 			}
 		}
-		return fact{kind: "qa", verdict: e.QAVerdict, flow: e.Flow, version: e.Ref.VersionID, actor: e.ActorID}, nil
+		f := fact{kind: "qa", verdict: e.QAVerdict, flow: e.Flow, version: e.Ref.VersionID, actor: e.ActorID, qaAttempt: e.QAAttemptID}
+		if r.task.FlowID != "" {
+			if steps == nil {
+				return fact{}, errcode.New(errcode.FlowRequired, "")
+			}
+			f.parallelQA, err = steps.IsParallelQA(ctx, r.task.FlowID)
+			if err != nil {
+				return fact{}, err
+			}
+		}
+		return f, nil
 	}
 	rf, err := authorities.ReviewByOperation(ctx, op)
 	if err == nil {
@@ -135,6 +147,14 @@ func (f fact) matches(r row) error {
 			}
 			if r.task.State == "submitted" && (r.attempt == nil || r.attempt.PrincipalID != f.actor) {
 				return errcode.New(errcode.ChecksNotSatisfied, "").WithDetails(errcode.Detail{Reason: "qa_actor_mismatch"})
+			}
+			if f.parallelQA {
+				if f.verdict != "pass" && f.verdict != "fail" {
+					return errcode.New(errcode.OperationNeedsReconciliation, "parallel QA report is not terminal")
+				}
+				if r.task.State != "submitted" || r.attempt == nil || !f.qaAttempt.Valid() || f.qaAttempt != r.attempt.ID {
+					return errcode.New(errcode.ChecksNotSatisfied, "parallel QA report must bind the submitted QA attempt")
+				}
 			}
 		}
 		return nil
@@ -179,7 +199,7 @@ func (s *Service) Rework(ctx context.Context, who authz.Context, key string, in 
 	}
 	var f fact
 	return s.manage(ctx, who, key, "tasks.rework", "tasks.complete", in.TaskRef, in, func(ctx context.Context, r row) error {
-		_, authorities := s.wired()
+		steps, authorities := s.wired()
 		if authorities == nil {
 			return errcode.New(errcode.InvalidStateTransition, "review/evidence authority is not configured")
 		}
@@ -206,6 +226,12 @@ func (s *Service) Rework(ctx context.Context, who authz.Context, key string, in 
 			}
 		default:
 			return err
+		}
+		if r.task.FlowID != "" {
+			if steps == nil {
+				return errcode.New(errcode.FlowRequired, "")
+			}
+			return steps.VerifyRework(ctx, r.task, f.flow, f.kind, in.AuthorityOperationID)
 		}
 		return nil
 	}, func(ctx context.Context, tx *sql.Tx, r *row) ([]string, error) {

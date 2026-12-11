@@ -2179,6 +2179,27 @@ paths:
       summary: flows/{id}
       tags:
         - collaboration
+  /api/v1/flows/{id}/parallel-qa:
+    get:
+      operationId: getFlowsIdParallelQA
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            $ref: ../schemas/common/v1/defs.schema.json#/$defs/ulid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/M2WorkflowParallelQAView'
+          description: Current round only; same read authorization as the Flow.
+        default:
+          $ref: '#/components/responses/Error'
+      summary: Read the current parallel QA join
+      tags:
+        - collaboration
   /api/v1/flows/cancel:
     post:
       operationId: postFlowsCancel
@@ -9147,6 +9168,8 @@ components:
           $ref: ../schemas/tasks/v1/flow.schema.json
         meta:
           $ref: '#/components/schemas/M2WorkflowFlowMeta'
+        parallel_qa:
+          $ref: '#/components/schemas/M2WorkflowParallelQAView'
         steps:
           anyOf:
             - items:
@@ -9159,6 +9182,55 @@ components:
         - meta
         - steps
       type: object
+    M2WorkflowParallelQAView:
+      type: object
+      additionalProperties: false
+      description: Read-only status for the current production round, present only on opt-in parallel QA flows. All passed is not a human approval.
+      required: [production_round, state, branches]
+      properties:
+        production_round:
+          type: integer
+          minimum: 1
+        candidate:
+          $ref: ../schemas/common/v1/defs.schema.json#/$defs/permanent_ref
+        state:
+          type: string
+          enum: [awaiting_candidate, collecting, pending_reconciliation, blocked, all_passed, rework_required, cancelled]
+        reason:
+          type: string
+        branches:
+          type: array
+          minItems: 2
+          maxItems: 4
+          items:
+            $ref: '#/components/schemas/M2WorkflowQABranchView'
+    M2WorkflowQABranchView:
+      type: object
+      additionalProperties: false
+      required: [step_key, criteria_count, state]
+      properties:
+        step_key:
+          type: string
+        criteria_count:
+          type: integer
+          minimum: 1
+          maximum: 8
+        state:
+          type: string
+        step_run_id:
+          $ref: ../schemas/common/v1/defs.schema.json#/$defs/ulid
+        task_id:
+          $ref: ../schemas/common/v1/defs.schema.json#/$defs/ulid
+        seat_id:
+          $ref: ../schemas/common/v1/defs.schema.json#/$defs/ulid
+        attempt_id:
+          $ref: ../schemas/common/v1/defs.schema.json#/$defs/ulid
+        checker_id:
+          $ref: ../schemas/common/v1/defs.schema.json#/$defs/ulid
+        evidence_id:
+          $ref: ../schemas/common/v1/defs.schema.json#/$defs/ulid
+        authority_operation_id:
+          $ref: ../schemas/common/v1/defs.schema.json#/$defs/ulid
     M2WorkflowJobEvidence:
       additionalProperties: false
       properties:
