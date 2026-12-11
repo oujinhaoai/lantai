@@ -47,9 +47,23 @@ type TextProductionPlan struct {
 // A backend must return only after it has stopped. An error with Stopped=false
 // means termination or effects are uncertain. It must not be retried automatically.
 type TextProductionResult struct {
-	Text    string
-	Stopped bool
+	Text        string
+	Stopped     bool
+	Observation *TextModelObservation
 }
+
+// TextModelObservation is a local adapter observation, never a supplier bill
+// or part of the authoritative manual_cli budget. Missing means unobserved.
+type TextModelObservation struct {
+	EndpointAttempts int      `json:"endpoint_attempts"`
+	RequestedModel   string   `json:"requested_model"`
+	RequestedEffort  string   `json:"requested_effort,omitempty"`
+	RequestedTier    string   `json:"requested_service_tier,omitempty"`
+	PromptTokens     *int64   `json:"prompt_tokens,omitempty"`
+	CompletionTokens *int64   `json:"completion_tokens,omitempty"`
+	EstimatedCostUSD *float64 `json:"estimated_cost_usd,omitempty"`
+}
+
 type TextProductionBackend interface {
 	Identity() digest.Digest
 	GenerateText(context.Context, string, int64) (TextProductionResult, error)
@@ -70,6 +84,7 @@ type textRunnerJournal struct {
 	Start       ae.StartRequest       `json:"start"`
 	Run         ax.Record             `json:"run"`
 	Text        string                `json:"text,omitempty"`
+	Observation *TextModelObservation `json:"model_observation,omitempty"`
 	Version     catalog.VersionResult `json:"version"`
 	CandidateID ids.ID                `json:"candidate_id"`
 	Submit      tasks.Result          `json:"submit"`
@@ -81,6 +96,12 @@ type TextProductionReceipt struct {
 	CurrentTaskState string                 `json:"current_task_state,omitempty"`
 	TaskID           ids.ID                 `json:"task_id"`
 	RunID            ids.ID                 `json:"run_id,omitempty"`
+	AttemptID        ids.ID                 `json:"attempt_id,omitempty"`
+	PlanDigest       digest.Digest          `json:"plan_digest,omitempty"`
+	InputDigest      digest.Digest          `json:"input_snapshot_digest,omitempty"`
+	Artifact         *ae.ArtifactFile       `json:"artifact,omitempty"`
+	Observation      *TextModelObservation  `json:"model_observation,omitempty"`
+	Execution        *ae.Result             `json:"execution_result,omitempty"`
 	Version          *catalog.VersionResult `json:"version,omitempty"`
 	Submission       *tasks.Result          `json:"submission,omitempty"`
 }
@@ -150,6 +171,10 @@ func (j *textRunnerJournal) mutation() ax.Mutation {
 	return ax.Mutation{RunID: j.Run.Run.ID, ExpectedRevision: j.Run.Run.Revision, Fence: j.Attempt.Fence}
 }
 
+func (j *textRunnerJournal) artifact() ae.ArtifactFile {
+	return ae.ArtifactFile{Path: "artifact.txt", SHA256: strings.TrimPrefix(string(digest.Of([]byte(j.Text))), digest.Prefix), Size: int64(len(j.Text))}
+}
+
 func (c *Client) RunTextProduction(ctx context.Context, p TextProductionPlan, stateDirectory string, backend TextProductionBackend) (TextProductionReceipt, error) {
 	var receipt TextProductionReceipt
 	if err := p.validate(); err != nil {
@@ -157,6 +182,11 @@ func (c *Client) RunTextProduction(ctx context.Context, p TextProductionPlan, st
 	}
 	if backend == nil || stateDirectory == "" || backend.Identity() != p.BackendDigest {
 		return receipt, runnerInvalid("matching explicit backend and private state directory required")
+	}
+	if h, ok := backend.(*HermesTextBackend); ok {
+		if err := h.checkPlan(c, p); err != nil {
+			return receipt, err
+		}
 	}
 	stateDirectory, err := importAbsolute(stateDirectory)
 	if err != nil {
@@ -190,9 +220,9 @@ func (c *Client) RunTextProduction(ctx context.Context, p TextProductionPlan, st
 		if e = r.Decode(&v); e != nil {
 			return receipt, e
 		}
-		if v.Task.ID != p.TaskID || v.Task.ProjectID != p.ProjectID || v.Task.Revision != p.TaskRevision ||
+		if v.Task.ID != p.TaskID || v.Task.ProjectID != p.ProjectID || v.Task.Revision != p.TaskRevision || v.Seat.LastLeaseFence != 0 ||
 			!textTaskShape(v) || v.Task.State != "todo" || v.Seat.State != "open" || v.Task.ExpectedOutputs[0].Slug != p.Slug {
-			return receipt, runnerInvalid("selected task is not an open single-document production task with fixed revision")
+			return receipt, runnerInvalid("select a previously unclaimed single-document task at its fixed revision, or use the original runner state")
 		}
 		j = textRunnerJournal{Schema: "lantai.client-text-runner/v1", Origin: c.Origin(), PlanDigest: planHash, Phase: "claim",
 			Claim: tasks.ClaimRequest{ProjectID: p.ProjectID, TaskID: p.TaskID, SeatID: v.Seat.ID, ExpectedRevision: v.Seat.Revision},
@@ -305,14 +335,14 @@ func (c *Client) RunTextProduction(ctx context.Context, p TextProductionPlan, st
 				receipt.State = "unresolved"
 				return receipt, errcode.New(errcode.OperationNeedsReconciliation, "backend stop or heartbeat outcome unconfirmed")
 			}
-			if ctx.Err() != nil {
-				return receipt, ctx.Err()
-			}
 			elapsed := j.Run.Usage.WallTimeMS + time.Since(started).Milliseconds()
 			if elapsed > p.WallTimeMS {
 				return receipt, errcode.New(errcode.BudgetExhausted, "wall time exceeded; reconcile before reusing the task")
 			}
 			j.Run.Usage.WallTimeMS = elapsed
+			// Persist known completion before further remote writes, even if
+			// the caller has just cancelled its context.
+			j.Observation = res.Observation
 			if runErr != nil || !utf8.ValidString(res.Text) || strings.TrimSpace(res.Text) == "" || int64(len(res.Text)) > p.MaxBytes {
 				err = j.advance(path, "failed-progress")
 			} else {
@@ -376,7 +406,8 @@ func (c *Client) RunTextProduction(ctx context.Context, p TextProductionPlan, st
 			j.Claim.ExpectedRevision = v.Seat.Revision
 			err = j.advance(path, "claim")
 		case "push":
-			file := filepath.Join(stateDirectory, "artifact.txt")
+			artifact := j.artifact()
+			file := filepath.Join(stateDirectory, artifact.Path)
 			if err = WritePrivate(file, []byte(j.Text)); err != nil {
 				return receipt, err
 			}
@@ -385,7 +416,7 @@ func (c *Client) RunTextProduction(ctx context.Context, p TextProductionPlan, st
 				return receipt, e
 			}
 			in := PushInput{ProjectID: string(p.ProjectID), Slug: p.Slug, Task: binding, Content: ContentInput{AssetType: "doc", Rights: p.Rights,
-				Files: []InputFile{{Path: "artifact.txt", Role: "primary"}}, VersionNote: "Bounded text production candidate; adapter entry fingerprint " + string(p.BackendDigest)}}
+				Files: []InputFile{{Path: artifact.Path, Role: "primary", SHA256: artifact.SHA256, Size: artifact.Size}}, VersionNote: "Bounded text production candidate; adapter entry fingerprint " + string(p.BackendDigest)}}
 			r, e := c.Push(ctx, in, stateDirectory, filepath.Join(stateDirectory, "push.json"), false)
 			if e != nil {
 				return receipt, e
@@ -395,12 +426,8 @@ func (c *Client) RunTextProduction(ctx context.Context, p TextProductionPlan, st
 			}
 			err = j.advance(path, "candidate")
 		case "candidate":
-			hash, size, e := HashFile(ctx, filepath.Join(stateDirectory, "artifact.txt"))
-			if e != nil {
-				return receipt, e
-			}
 			candidate := ae.ArtifactCandidate{Contract: "lantai.artifact-candidate/v1", ID: j.CandidateID, TaskRunID: j.Run.Run.ID, AttemptID: j.Attempt.ID,
-				ManifestDigest: j.Version.ManifestDigest, Files: []ae.ArtifactFile{{Path: "artifact.txt", SHA256: hash, Size: size}},
+				ManifestDigest: j.Version.ManifestDigest, Files: []ae.ArtifactFile{j.artifact()},
 				Purpose: "text production candidate", ProvenanceRefs: []ids.ID{}, LicenseEvidenceRefs: []ids.ID{}, ValidationState: "pending"}
 			if err = j.command(ctx, c, path, "/api/v1/task-runs/candidate", ax.CandidateRequest{Mutation: j.mutation(), Candidate: candidate, Ref: j.Version.Ref}, &j.Run); err != nil {
 				return receipt, err
@@ -438,7 +465,17 @@ func (c *Client) RunTextProduction(ctx context.Context, p TextProductionPlan, st
 			if run.Run.TaskID != p.TaskID || run.Result == nil || run.Run.State != execution.RunExecutionSucceeded || j.Run.Result == nil || run.Result.ResultDigest != j.Run.Result.ResultDigest {
 				return receipt, errcode.New(errcode.OperationNeedsReconciliation, "saved result differs from current server")
 			}
+			artifact := j.artifact()
+			if v.Task.ID != p.TaskID || v.Task.ProjectID != p.ProjectID || run.ProjectID != p.ProjectID || run.Run.ID != j.Start.TaskRunID ||
+				run.Result.AttemptID != j.Attempt.ID || run.CandidateRefs[j.CandidateID] != j.Version.Ref || len(run.Candidates) != 1 ||
+				run.Candidates[0].ID != j.CandidateID || run.Candidates[0].ManifestDigest != j.Version.ManifestDigest ||
+				len(run.Candidates[0].Files) != 1 || run.Candidates[0].Files[0] != artifact ||
+				!j.Submit.OperationID.Valid() || j.Submit.TaskID != p.TaskID || len(j.Submit.OutputRefs) != 1 || j.Submit.OutputRefs[0] != j.Version.Ref {
+				return receipt, errcode.New(errcode.OperationNeedsReconciliation, "saved candidate or submission binding differs")
+			}
 			receipt.State, receipt.CurrentTaskState, receipt.Version, receipt.Submission = "submitted", string(v.Task.State), &j.Version, &j.Submit
+			receipt.AttemptID, receipt.PlanDigest, receipt.InputDigest = j.Attempt.ID, j.PlanDigest, run.Run.Input.Digest
+			receipt.Artifact, receipt.Observation, receipt.Execution = &artifact, j.Observation, run.Result
 			return receipt, nil
 		default:
 			return receipt, runnerInvalid("unknown runner phase")

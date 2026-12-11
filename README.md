@@ -93,7 +93,7 @@ MCP 补充任务管理、显式 Flow 派发、Run 取消/对账、Job 操作与�
 
 显式本机 `runner comfy` 提供[固定素材 ComfyUI 生产回收](docs/contracts/comfy-production.md) 首切片：固定工作集、单次渲染 attempt、对账、技术质检与来源绑定入藏；`runner comfy-status` 只读原 attempt。可选已授权登记与 boot 证据不证明远程节点身份或未执行；归档幂等不等同渲染去重，v0.47.0 合成支持、实际模型/GPU/跨机另验。
 
-显式本机 `runner text` 提供[受控文稿 Runner](docs/contracts/production-runner.md) 首个切片：选择单一新文稿任务，使用隔离 Hermes 文本调用，沿用服务端租约、预算观察、检查点及提交；默认无自动扫描、无托管宿主、人审不变。
+显式本机 `runner text` 提供[受控文稿 Runner](docs/contracts/production-runner.md)：选择一项未领取过的新文稿任务，沿用服务端租约、预算、检查点和交付；回执关联封存结果、固定版本及可用 `pull` 独立核验的 SHA-256。固定合成探针仅用隔离 Hermes 与 loopback 模型夹具验证，不代表真实 OpenAI 推理或计费；不自动派发、审定或发布。
 
 `asset dependencies` / MCP `dependency_analyze` 为明确选中的 OBJ/MTL/ComfyUI 文本提供有界、摘要绑定的依赖候选，保留未知项且不加载外部内容；见[选定依赖分析](docs/contracts/selected-dependencies.md)。
 

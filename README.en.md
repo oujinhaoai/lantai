@@ -94,7 +94,7 @@ Fixed business flows also support [opt-in parallel QA joins](docs/contracts/para
 
 The opt-in local `runner comfy` provides [fixed-input ComfyUI production return](docs/contracts/comfy-production.md) (Chinese): fixed worksets, a single recorded render attempt, reconciliation, technical QA and provenance-bound archive. `runner comfy-status` reads the original private attempt; optional authorized registration and boot evidence do not attest a remote node or prove non-execution. Archive idempotency is not render deduplication; v0.47.0 support is synthetic, and real models/GPU/cross-machine execution require separate testing.
 
-The opt-in local `runner text` provides a [bounded text production runner](docs/contracts/production-runner.md) (Chinese): select one new document task, use an isolated Hermes text call and retain server leases, observed budgets, checkpoints and submission. No automatic scanning or managed host is enabled; human review remains unchanged.
+The opt-in local [`runner text`](docs/contracts/production-runner.md) (Chinese) selects one previously unclaimed document task and uses the original server lease, budget, checkpoint and submission. The receipt links the sealed result, exact version and SHA-256 for an independent `pull`. The fixed synthetic probe uses isolated Hermes and a loopback model fixture; it does not verify live OpenAI inference or billing. No automatic dispatch, review or publishing is enabled.
 
 `asset dependencies` / MCP `dependency_analyze` provide bounded, hash-bound dependency candidates for explicitly selected OBJ/MTL/ComfyUI text. Unknown items remain unresolved and external contents are never loaded. See [selected dependency analysis](docs/contracts/selected-dependencies.md) (Chinese).
 
