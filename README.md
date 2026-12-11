@@ -99,7 +99,7 @@ MCP 补充任务管理、显式 Flow 派发、Run 取消/对账、Job 操作与�
 
 CLI/MCP 已提供私人固定工作集记录的列举、保存/重开、原状态返库和显式采纳；旧引用保持固定，实际核心回执与当前用途复验后才准备新记录，见[工作集契约](docs/contracts/workset.md#私人工作集记录与明确返库)。
 
-素材详情提供显式本地 MP4/WebM 三个定点帧、PCM16 WAV 峰值波形和受限内嵌 GLB 网格线框；冻结版本比较后可选择共同图片并排。按当前用途检查、完整 SHA 与有界处理，仅本页查看，不自动入藏或审定，不提供真实 DCC/GPU 渲染及通用转码。见[媒体派生](docs/contracts/asset-derivations.md)。
+素材详情提供显式本地 MP4/WebM 三个定点帧、32 MiB 内 PCM16/24 WAV 峰值概览与可选单样本帧数值核读，以及受限内嵌 GLB 网格线框；冻结版本比较后可选择共同图片并排。按当前用途检查、完整 SHA 与有界处理，仅本页查看，不自动入藏或审定，不提供采样精确编辑、真实 DCC/GPU 渲染或通用转码。见[媒体派生](docs/contracts/asset-derivations.md)。
 
 管理员可用本机 `backup-package-status` 只读核验完成快照、最终完整包和保留临时包，原失败任务续传可安全重用唯一精确匹配且已验证的完整临时包；详细脱敏阶段错误、容量检查和无替换发布见[恢复包](docs/recovery-package.md#已完成快照但完整包未发布诊断和同点续传)。
 
@@ -107,7 +107,7 @@ CLI/MCP 已提供私人固定工作集记录的列举、保存/重开、原状�
 
 现行完整备份格式和独立恢复不变；管理员本机 `backup-evaluate` 只读核验两份同实例/代次完整包或兼容快照，估算相同不可变 CAS 字节；`backup-store import/export` 在本机 macOS/Linux 专用私有目录中离线导入已经完成的包，复用已核验 CAS 原件并逐点导出字节完全相同的独立完整包。另有显式构建标签的[在线增量合成验证](docs/design/incremental-backup-evaluation.md#在线增量合成首切片)，测试二进制可显式启用 stdin 手动验证，不接入现有管理 API、界面、在线命令或计划，不引入 GC 或新恢复格式。
 
-固定版本比较、PNG/JPEG/WebP缩略图与PNG代理、受限OBJ/内嵌GLB结构与线框、PCM16 WAV峰值、固定两版图像并排及Unicode工作集TAR已有CLI/MCP[有界派生入口](docs/contracts/asset-derivations.md)；实际源授权与字节重验，产物和完整回执私有保存，拒绝后不自动换用途。
+固定版本比较、PNG/JPEG/WebP缩略图与PNG代理、受限OBJ/内嵌GLB结构与线框、PCM16/24 WAV峰值与可选单样本帧数值核读、固定两版图像并排及Unicode工作集TAR已有CLI/MCP[有界派生入口](docs/contracts/asset-derivations.md)；实际源授权与字节重验，产物和完整回执私有保存，拒绝后不自动换用途。
 
 新目标恢复控制和恢复后所选版本证据已有[CLI入口](docs/contracts/recovery-clients.md)，复用原安装认领、本人因素和HumanOnly实例读取；证据来自真实核心回执及实际逐文件检查，历史重开不恢复当前通过结论。
 

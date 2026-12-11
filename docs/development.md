@@ -55,6 +55,7 @@
 | 在线互斥备份、排空、取消、恢复与本机 CLI | `go test -race ./internal/application ./internal/operations ./cmd/lantai -run '^TestOnlineBackup|^TestBackupRetainsCaller' -count=1` |
 | 管理备份、每日计划、认证和原卷恢复 | `go test -race ./internal/application ./internal/identity ./internal/transport/httpapi ./tests/integration -run 'Backup' -count=1`；浏览器：`npm test --prefix web -- backups.spec.ts` |
 | 下载链接、实际 CLI/stdio MCP 下载到隔离恢复 | `go test -race ./tests/integration -run TestDownloadLinksCLIAndMCPToIsolatedRestore -count=1`；只用临时合成数据，不依赖生产实例 |
+| 影视 WAV 概览与样本核读 | `go test -v -run '^TestPCM' -bench BenchmarkPCM24StemWaveform -benchmem ./internal/assettools`；`go test -race -v -count=1 -run '^TestAgentBoundedAssetDerivationsActualBytes$' ./tests/integration`；`npm run test:unit --prefix web`。Blender/ComfyUI 原生回交另见[显式合成续做](testing/asset-native-continuation.md) |
 | 共同备份恢复与 CLI 集成 | `go test -run TestCommonBackup ./tests/integration/`；`go test -run TestLocalBackupRestoreCommandLifecycle ./cmd/lantai/` |
 | 真实 Caddy HTTPS 模板隔离验证 | `LANTAI_TEST_CADDY=<已校验的caddy绝对路径> go test -run TestCaddySingleHTTPSGateway -v ./deploy/` |
 | 单管理员本机离线恢复（交互式） | `go run ./cmd/lantai recover-admin -home <数据根> -admin <名称>` |

@@ -19,8 +19,8 @@ func mediaFixture(t *testing.T, name string) []byte {
 }
 func TestPCM16WaveformBounds(t *testing.T) {
 	raw := mediaFixture(t, "sample.wav")
-	w, err := PCM16Waveform(t.Context(), raw)
-	if err != nil || w.SampleRate != 8000 || w.Channels != 1 || len(w.Bins) != WaveformBins || w.Frames < WaveformBins {
+	w, err := PCMWaveform(t.Context(), bytes.NewReader(raw), int64(len(raw)), nil)
+	if err != nil || w.SampleRate != 8000 || w.Channels != 1 || w.BitsPerSample != 16 || len(w.Bins) != WaveformBins || w.Frames < WaveformBins {
 		t.Fatal(w.SampleRate, w.Channels, w.Frames, err)
 	}
 	var dynamic bool
@@ -36,13 +36,13 @@ func TestPCM16WaveformBounds(t *testing.T) {
 		t.Fatal("fixture should produce actual varying peaks")
 	}
 	for _, bad := range [][]byte{raw[:len(raw)-1], append([]byte("not WAV"), raw...)} {
-		if _, err := PCM16Waveform(t.Context(), bad); err == nil {
+		if _, err := PCMWaveform(t.Context(), bytes.NewReader(bad), int64(len(bad)), nil); err == nil {
 			t.Fatal("accepted invalid WAV")
 		}
 	}
 	copyRaw := bytes.Clone(raw)
 	binary.LittleEndian.PutUint16(copyRaw[20:22], 3)
-	if _, err = PCM16Waveform(t.Context(), copyRaw); err == nil {
+	if _, err = PCMWaveform(t.Context(), bytes.NewReader(copyRaw), int64(len(copyRaw)), nil); err == nil {
 		t.Fatal("accepted non-PCM input")
 	}
 }

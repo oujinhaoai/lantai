@@ -81,28 +81,25 @@ export async function readAssetFile(options: ReadAssetFileOptions) {
   }
   const stream = response.body?.getReader();
   if (!stream) throw new APIError("INVALID_RESPONSE", 0);
-  const chunks: Uint8Array[] = [];
+  // The exact, already budget-checked size avoids retaining a second full
+  // set of chunks when WebCrypto needs contiguous bytes for the SHA check.
+  const bytes = new Uint8Array(file.size);
   let count = 0;
   try {
     for (;;) {
       const { done, value } = await stream.read();
       if (done) break;
-      count += value.length;
-      if (count > file.size || count > byteLimit)
+      if (count + value.length > file.size || count + value.length > byteLimit)
         throw new Error("服务返回的字节超过冻结清单，已停止读取。");
-      chunks.push(value);
+      bytes.set(value, count);
+      count += value.length;
     }
   } finally {
     await stream.cancel().catch(() => {});
   }
   if (count !== file.size || signal.aborted || Date.now() >= expires)
     throw new APIError("INVALID_RESPONSE", 0);
-  const bytes = new Uint8Array(count);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.length;
-  }
+
   const digest = new Uint8Array(
     await crypto.subtle.digest("SHA-256", bytes.buffer),
   );

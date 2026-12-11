@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
+import { pcm24Rate, pcm24Stereo } from "./pcm24-fixture";
 
 const mockVersions = new WeakMap<
   Page,
@@ -110,9 +111,14 @@ export async function previewMocks(page: Page) {
       files = new Map([
         [
           fileName,
-          await readFile(
-            new URL(`../../tests/fixtures/media/${fileName}`, import.meta.url),
-          ),
+          name === "audio"
+            ? pcm24Stereo(4 * pcm24Rate)
+            : await readFile(
+                new URL(
+                  `../../tests/fixtures/media/${fileName}`,
+                  import.meta.url,
+                ),
+              ),
         ],
       ]);
       if (name === "compareImage") {

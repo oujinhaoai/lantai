@@ -13,87 +13,8 @@ import (
 	"math"
 )
 
-const WAVBytes = 16 << 20
-const WaveformBins = 256
 const GLBBytes = 8 << 20
 const glbJSONBytes = 256 << 10
-
-type Waveform struct {
-	SampleRate int        `json:"sample_rate"`
-	Channels   int        `json:"channels"`
-	Frames     int        `json:"frames"`
-	Bins       [][2]int16 `json:"bins"`
-}
-
-// PCM16Waveform reads only bounded uncompressed RIFF/WAVE PCM16. Each bin
-// records the minimum and maximum across all interleaved channels.
-func PCM16Waveform(ctx context.Context, raw []byte) (Waveform, error) {
-	var out Waveform
-	bad := errors.New("invalid or unsupported PCM16 WAV")
-	if len(raw) < 12 || len(raw) > WAVBytes || string(raw[:4]) != "RIFF" || string(raw[8:12]) != "WAVE" ||
-		uint64(binary.LittleEndian.Uint32(raw[4:8]))+8 != uint64(len(raw)) {
-		return out, bad
-	}
-	var pcm []byte
-	var rate, channels, align int
-	seenFmt, seenData := false, false
-	for off, chunks := 12, 0; off < len(raw); chunks++ {
-		if err := ctx.Err(); err != nil {
-			return out, err
-		}
-		if chunks >= 1024 || len(raw)-off < 8 {
-			return out, bad
-		}
-		n := int64(binary.LittleEndian.Uint32(raw[off+4 : off+8]))
-		if n > int64(len(raw)-off-8) || n+(n&1) > int64(len(raw)-off-8) {
-			return out, bad
-		}
-		chunk := raw[off+8 : off+8+int(n)]
-		switch string(raw[off : off+4]) {
-		case "fmt ":
-			if seenFmt || len(chunk) != 16 || binary.LittleEndian.Uint16(chunk[:2]) != 1 || binary.LittleEndian.Uint16(chunk[14:16]) != 16 {
-				return out, bad
-			}
-			seenFmt = true
-			channels = int(binary.LittleEndian.Uint16(chunk[2:4]))
-			rate = int(binary.LittleEndian.Uint32(chunk[4:8]))
-			align = int(binary.LittleEndian.Uint16(chunk[12:14]))
-			if channels < 1 || channels > 2 || rate < 8000 || rate > 192000 || align != channels*2 ||
-				uint32(rate*align) != binary.LittleEndian.Uint32(chunk[8:12]) {
-				return out, bad
-			}
-		case "data":
-			if seenData {
-				return out, bad
-			}
-			seenData = true
-			pcm = chunk
-		}
-		off += 8 + int(n) + int(n&1)
-	}
-	if !seenFmt || !seenData || len(pcm) == 0 || len(pcm)%align != 0 {
-		return out, bad
-	}
-	frames := len(pcm) / align
-	if frames > rate*600 {
-		return out, errors.New("WAV duration exceeds 600 seconds")
-	}
-	out = Waveform{SampleRate: rate, Channels: channels, Frames: frames, Bins: make([][2]int16, min(frames, WaveformBins))}
-	for i := range out.Bins {
-		if err := ctx.Err(); err != nil {
-			return Waveform{}, err
-		}
-		a, b := i*frames/len(out.Bins), (i+1)*frames/len(out.Bins)
-		lo, hi := int16(32767), int16(-32768)
-		for p := a * align; p < b*align; p += 2 {
-			s := int16(binary.LittleEndian.Uint16(pcm[p : p+2]))
-			lo = min(lo, s)
-			hi = max(hi, s)
-		}
-		out.Bins[i] = [2]int16{lo, hi}
-	}
-	return out, nil
-}
 
 type glbAccessor struct {
 	BufferView    *int            `json:"bufferView"`

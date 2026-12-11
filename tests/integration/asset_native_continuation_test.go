@@ -107,8 +107,19 @@ func testAssetNativeEditRecommit(t *testing.T, restored bool) {
 	pull := func(r receipt, root string, entrypoint string) string {
 		t.Helper()
 		ws := client.WorksetInput{Schema: client.WorksetSchema, Entries: []client.WorksetEntry{{AssetID: r.AssetID, VersionID: r.VersionID, Destination: "scene"}}, Entrypoints: []string{"scene/" + entrypoint}, Dependencies: []client.WorksetDependency{{From: "scene/" + entrypoint, Requires: []string{"scene/lib/prop-library.blend", "scene/textures/checker.png"}}}}
-		if _, pullErr := c.PullWorkset(t.Context(), ws, root, "archive_review"); pullErr != nil {
+		pulled, pullErr := c.PullWorkset(t.Context(), ws, root, "archive_review")
+		if pullErr != nil {
 			t.Fatal(pullErr)
+		}
+		if err := client.SaveState(root+"-workset-receipt.json", pulled); err != nil {
+			t.Fatal(err)
+		}
+		audit, auditErr := client.AuditLocalWorkset(t.Context(), pulled, root)
+		if auditErr != nil || !audit.Complete || audit.VerifiedCount != pulled.FileCount || len(audit.Dependencies) != 2 || audit.NativeContinuationVerified {
+			t.Fatalf("fixed workset bytes/dependencies: %+v %v", audit, auditErr)
+		}
+		if err := client.SaveState(root+"-workset-audit.json", audit); err != nil {
+			t.Fatal(err)
 		}
 		return filepath.Join(root, "scene")
 	}
@@ -118,7 +129,7 @@ func testAssetNativeEditRecommit(t *testing.T, restored bool) {
 		t.Fatal(err)
 	}
 	driver := filepath.Join(work, "native-acceptance.py")
-	const python = `import json,runpy,sys
+	const python = `import json,runpy,shutil,sys
 from pathlib import Path
 script,root,mode=sys.argv[sys.argv.index("--")+1:]
 root=Path(root)
@@ -129,16 +140,42 @@ else:
     bpy=m["bpy"]
     bpy.ops.wm.open_mainfile(filepath=str(root/"continued.blend"))
     assert abs(bpy.data.objects["SyntheticHero"].location.x-0.25)<0.0001
-    assert any(m["check_relative"](lib.filepath,root)=="lib/prop-library.blend" for lib in bpy.data.libraries)
-    for image in bpy.data.images:
-        if image.source=="FILE" and image.filepath:
-            m["check_relative"](image.filepath,root)
-            image.reload()
-            assert len(image.pixels)>0
+    def linked_mesh_loaded():
+        obj=bpy.context.scene.objects.get("SyntheticLinkedProp")
+        return bool(obj and obj.library and obj.type=="MESH" and obj.data and len(obj.data.vertices)>0)
+    def texture():
+        return next(i for i in bpy.data.images if i.source=="FILE" and i.filepath=="//textures/checker.png")
+    lib=bpy.data.objects["SyntheticLinkedProp"].library
+    assert linked_mesh_loaded() and not lib.packed_file
+    assert m["check_relative"](lib.filepath,root)=="lib/prop-library.blend"
+    image=texture()
+    assert not image.packed_file
+    assert m["check_relative"](image.filepath,root)=="textures/checker.png"
+    image.reload()
+    assert len(image.pixels)>0
     bpy.context.scene.render.filepath="//reopened-preview.png"
     bpy.ops.render.render(write_still=True)
     assert (root/"reopened-preview.png").stat().st_size>0
-    result={"edited_location_x":0.25,"reopened":True,"rendered":True}
+    # Probe packing only an image on a disposable copy, never on a fixed workset.
+    probe=root.parent.parent/"packed-texture-probe"
+    probe.mkdir()
+    for rel in ("continued.blend","lib/prop-library.blend","textures/checker.png"):
+        target=probe/rel
+        target.parent.mkdir(parents=True,exist_ok=True)
+        shutil.copyfile(root/rel,target)
+    bpy.ops.wm.open_mainfile(filepath=str(probe/"continued.blend"))
+    texture().pack()
+    bpy.ops.wm.save_as_mainfile(filepath=str(probe/"packed-texture.blend"),check_existing=False)
+    (probe/"textures/checker.png").unlink()
+    bpy.ops.wm.open_mainfile(filepath=str(probe/"packed-texture.blend"))
+    assert texture().packed_file and len(texture().pixels)>0 and linked_mesh_loaded()
+    assert not bpy.data.objects["SyntheticLinkedProp"].library.packed_file
+    (probe/"lib/prop-library.blend").rename(probe/"prop-library.offline")
+    bpy.ops.wm.open_mainfile(filepath=str(probe/"packed-texture.blend"))
+    assert texture().packed_file and len(texture().pixels)>0 and not linked_mesh_loaded()
+    result={"blender":bpy.app.version_string,"edited_location_x":0.25,"reopened":True,"rendered":True,
+            "external_texture_and_link_resolved":True,"packed_texture_without_external_png":True,
+            "linked_mesh_unresolved_without_library":True}
 (root/"native-acceptance.json").write_text(json.dumps(result)+"\n")
 `
 	if err = os.WriteFile(driver, []byte(python), 0600); err != nil {

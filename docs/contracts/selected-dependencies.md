@@ -33,6 +33,8 @@ CLI 的完整报告原子保存于私有输出，输出不得覆盖选择或写�
 读馆内固定版本，仍按原项目、用途和当前 rights 重新授权。没有解析或原生运行证明
 的资料保持未解决，不因工具退出0或文件名后缀看似正确而升级为验收通过。
 
+`.blend` 不在文本解析或自动发现范围。对明确选中的 Blender 工程，把实际未打包的相对贴图、链接库等映射为固定文件；只对原生重开验证过的资源确认是否内嵌，不能因贴图已 pack 就删掉链接库依赖。审计只验证已声明的集合，不证明任意工程的闭包。见[合成原生验证](../testing/asset-native-continuation.md)。
+
 ## ComfyUI 固定工作集预检（本地 CLI）
 
 `lantai asset comfy-preflight --input REQUEST.json --directory SOURCE [--output REPORT]`

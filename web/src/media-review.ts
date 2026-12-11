@@ -8,7 +8,7 @@ import {
   type Wireframe,
 } from "./asset-tools";
 
-export const wavByteLimit = 16 * 1024 * 1024;
+export const wavByteLimit = 32 * 1024 * 1024;
 export const glbByteLimit = 8 * 1024 * 1024;
 export const videoByteLimit = 32 * 1024 * 1024;
 export const waveformBins = 256;
@@ -19,13 +19,17 @@ export type Waveform = {
   sample_rate: number;
   channels: number;
   frames: number;
+  bits_per_sample: number;
   bins: [number, number][];
+  selected_sample?: { index: number; values: number[] };
 };
-export function pcm16Waveform(bytes: Uint8Array): Waveform {
-  const bad = () => new Error("只支持有界 RIFF/WAVE PCM16（单/双声道）。");
+const pcmSubformat = [1, 0, 0, 0, 0, 0, 16, 0, 128, 0, 0, 170, 0, 56, 155, 113];
+export function pcmWaveform(bytes: Uint8Array, sampleIndex?: number): Waveform {
+  const bad = () =>
+    new Error("损坏或不支持的 RIFF/WAVE PCM16/24（单/双声道）。");
+  if (bytes.length > wavByteLimit) throw new Error("WAV 超过 32 MiB 预算。");
   if (
     bytes.length < 12 ||
-    bytes.length > wavByteLimit ||
     ascii(bytes, 0, 4) !== "RIFF" ||
     ascii(bytes, 8, 4) !== "WAVE"
   )
@@ -34,7 +38,8 @@ export function pcm16Waveform(bytes: Uint8Array): Waveform {
   if (v.getUint32(4, true) + 8 !== bytes.length) throw bad();
   let rate = 0,
     channels = 0,
-    align = 0;
+    align = 0,
+    bits = 0;
   let data: { offset: number; size: number } | undefined;
   let fmt = false;
   for (let offset = 12, chunks = 0; offset < bytes.length; chunks++) {
@@ -43,16 +48,31 @@ export function pcm16Waveform(bytes: Uint8Array): Waveform {
       start = offset + 8;
     if (n + (n % 2) > bytes.length - start) throw bad();
     switch (ascii(bytes, offset, 4)) {
-      case "fmt ":
-        if (
-          fmt ||
-          n !== 16 ||
-          v.getUint16(start, true) !== 1 ||
-          v.getUint16(start + 14, true) !== 16
-        )
-          throw bad();
-        fmt = true;
+      case "fmt ": {
+        if (fmt || (n !== 16 && n !== 18 && n !== 40)) throw bad();
+        const tag = v.getUint16(start, true);
+        bits = v.getUint16(start + 14, true);
         channels = v.getUint16(start + 2, true);
+        if (tag === 1) {
+          if (n !== 16 && !(n === 18 && v.getUint16(start + 16, true) === 0))
+            throw bad();
+        } else if (tag === 0xfffe) {
+          if (
+            n !== 40 ||
+            v.getUint16(start + 16, true) !== 22 ||
+            v.getUint16(start + 18, true) !== bits ||
+            !pcmSubformat.every((byte, i) => bytes[start + 24 + i] === byte)
+          )
+            throw bad();
+          const mask = v.getUint32(start + 20, true);
+          if (
+            mask !== 0 &&
+            !(channels === 1 && mask === 4) &&
+            !(channels === 2 && mask === 3)
+          )
+            throw bad();
+        } else throw bad();
+        fmt = true;
         rate = v.getUint32(start + 4, true);
         align = v.getUint16(start + 12, true);
         if (
@@ -60,13 +80,15 @@ export function pcm16Waveform(bytes: Uint8Array): Waveform {
           channels > 2 ||
           rate < 8000 ||
           rate > 192000 ||
-          align !== channels * 2 ||
+          (bits !== 16 && bits !== 24) ||
+          align !== channels * (bits / 8) ||
           v.getUint32(start + 8, true) !== rate * align
         )
           throw bad();
         break;
+      }
       case "data":
-        if (data) throw bad();
+        if (!fmt || data) throw bad();
         data = { offset: start, size: n };
         break;
     }
@@ -75,21 +97,53 @@ export function pcm16Waveform(bytes: Uint8Array): Waveform {
   if (!fmt || !data || !data.size || data.size % align !== 0) throw bad();
   const frames = data.size / align;
   if (frames > rate * 600) throw new Error("WAV 超过 600 秒预算。");
+  if (
+    sampleIndex !== undefined &&
+    (!Number.isSafeInteger(sampleIndex) ||
+      sampleIndex < 0 ||
+      sampleIndex >= frames)
+  )
+    throw new Error("样本索引超出此 WAV 的样本帧范围。");
+  const width = bits / 8;
+  const full = 2 ** (bits - 1);
+  const pcmStart = data.offset;
+  const sample = (offset: number) => {
+    const p = pcmStart + offset;
+    return width === 2
+      ? v.getInt16(p, true)
+      : bytes[p] | (bytes[p + 1] << 8) | (v.getInt8(p + 2) << 16);
+  };
   const count = Math.min(frames, waveformBins);
   const bins: Waveform["bins"] = [];
   for (let i = 0; i < count; i++) {
     const a = Math.floor((i * frames) / count),
       b = Math.floor(((i + 1) * frames) / count);
-    let lo = 32767,
-      hi = -32768;
-    for (let p = a * align; p < b * align; p += 2) {
-      const s = v.getInt16(data.offset + p, true);
+    let lo = full - 1,
+      hi = -full;
+    for (let p = a * align; p < b * align; p += width) {
+      const s = sample(p);
       lo = Math.min(lo, s);
       hi = Math.max(hi, s);
     }
     bins.push([lo, hi]);
   }
-  return { sample_rate: rate, channels, frames, bins };
+  return {
+    sample_rate: rate,
+    channels,
+    frames,
+    bits_per_sample: bits,
+    bins,
+    ...(sampleIndex === undefined
+      ? {}
+      : {
+          selected_sample: {
+            index: sampleIndex,
+            values: Array.from({ length: channels }, (_, ch) =>
+              sample(sampleIndex * align + ch * width),
+            ),
+          },
+        }),
+  };
 }
 
 type JSONRecord = Record<string, unknown>;

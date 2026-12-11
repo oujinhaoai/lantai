@@ -6,7 +6,7 @@ import {
   captureVideoFrames,
   glbByteLimit,
   parseGLBWireframe,
-  pcm16Waveform,
+  pcmWaveform,
   videoByteLimit,
   wavByteLimit,
   type VideoFrame,
@@ -30,7 +30,7 @@ const details = {
     title: "WAV 音频波形",
     action: "生成音频波形",
     limit: wavByteLimit,
-    note: "仅未压缩 PCM16 RIFF/WAVE，单/双声道，至多 16 MiB、600 秒。256 个时段的多声道最小/最大峰值，不解码压缩音频。",
+    note: "仅未压缩 PCM16/24 RIFF/WAVE，单/双声道，至多 32 MiB、600 秒。波形是最多 256 个区间的合并峰值概览，不用于采样精确编辑。",
   },
   glb: {
     title: "GLB 网格预览",
@@ -57,6 +57,7 @@ export function MediaReviewPanel({
   const [result, setResult] = useState<Result>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>();
+  const [sample, setSample] = useState("");
   const request = useRef<AbortController | null>(null);
   const locked = useRef(false);
   useEffect(() => () => request.current?.abort(), []);
@@ -88,11 +89,21 @@ export function MediaReviewPanel({
       signal: controller.signal,
     };
     try {
+      let sampleIndex: number | undefined;
+      if (format === "wav" && sample !== "") {
+        sampleIndex = Number(sample);
+        if (!/^\d+$/.test(sample) || !Number.isSafeInteger(sampleIndex))
+          throw new Error("样本索引必须是非负整数。");
+      }
       const { bytes, expires } = await readAssetFile(options);
       let next: Result;
       switch (format) {
         case "wav":
-          next = { kind: format, waveform: pcm16Waveform(bytes), expires };
+          next = {
+            kind: format,
+            waveform: pcmWaveform(bytes, sampleIndex),
+            expires,
+          };
           break;
         case "glb":
           next = { kind: format, model: parseGLBWireframe(bytes), expires };
@@ -133,6 +144,23 @@ export function MediaReviewPanel({
       <p className="subtle">
         {config.note} 只在本页显示，未修改或自动入馆原件。
       </p>
+      {format === "wav" && (
+        <label>
+          样本索引（从 0 开始，可选）
+          <input
+            type="text"
+            inputMode="numeric"
+            maxLength={15}
+            value={sample}
+            disabled={busy || file.size > config.limit}
+            onChange={(event) => {
+              setSample(event.target.value);
+              setResult(undefined);
+              setError(undefined);
+            }}
+          />
+        </label>
+      )}
       <div className="preview-actions">
         <button
           className="secondary"
@@ -155,7 +183,10 @@ export function MediaReviewPanel({
         )}
       </div>
       {file.size > config.limit && (
-        <p className="notice">文件超过工具预算，未读取。</p>
+        <p className="notice">
+          文件超过工具预算，未读取。
+          {format === "wav" && "可另选在原权限下制成的较短固定 WAV 样本。"}
+        </p>
       )}
       {busy && <p role="status">正在核验固定版本完整字节并生成本地预览…</p>}
       {!!error && (
@@ -189,9 +220,11 @@ export function MediaReviewPanel({
 }
 
 function WaveformView({ data }: { data: Waveform }) {
+  const full = 2 ** (data.bits_per_sample - 1);
+  const selected = data.selected_sample;
   return (
     <figure className="waveform-preview">
-      <svg viewBox="0 0 512 100" role="img" aria-label="PCM16 音频峰值波形">
+      <svg viewBox="0 0 512 100" role="img" aria-label="WAV 峰值概览">
         <line x1="0" y1="50" x2="512" y2="50" className="waveform-axis" />
         {data.bins.map(([lo, hi], i) => {
           const x = ((i + 0.5) * 512) / data.bins.length;
@@ -200,8 +233,8 @@ function WaveformView({ data }: { data: Waveform }) {
               key={i}
               x1={x}
               x2={x}
-              y1={50 - (hi / 32768) * 47}
-              y2={50 - (lo / 32768) * 47}
+              y1={50 - (hi / full) * 47}
+              y2={50 - (lo / full) * 47}
               className="waveform-peak"
             />
           );
@@ -209,7 +242,17 @@ function WaveformView({ data }: { data: Waveform }) {
       </svg>
       <figcaption>
         {(data.frames / data.sample_rate).toFixed(2)} 秒 · {data.sample_rate} Hz
-        · {data.channels} 声道 · {data.bins.length} 个峰值区间
+        · {data.channels} 声道 · PCM{data.bits_per_sample} · {data.bins.length}{" "}
+        个峰值区间
+        {selected && (
+          <p>
+            所选样本 {selected.index}：距文件音频起点 {selected.index}/
+            {data.sample_rate} 秒 （约{" "}
+            {(selected.index / data.sample_rate).toFixed(7)} 秒），
+            按文件声道顺序为 {selected.values.join("、")}
+            。仅数值核读，不是剪辑点或时间码。
+          </p>
+        )}
       </figcaption>
     </figure>
   );

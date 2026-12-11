@@ -15,6 +15,8 @@ go test -race -v -timeout=10m ./tests/integration -run '^TestAssetNativeEditReco
 
 本机已验证Blender5.2.1 LTS。测试不证明任意Blender版本、任意工程依赖、目标NAS耐久性或整馆恢复通过。它是对“字节回拉”和“异目录原生续做”之上的新版本回交证明，不允许以复制旧v2替代实际编辑。ComfyUI的无模型真实复跑另见夹具验证器，未纳入这个Blender专项。
 
+Blender 用例在运行原生工具前额外复用 `AuditLocalWorkset`（同 `asset workset audit`），复核每份回拉清单及显式贴图/链接库的固定版本和实际 SHA。重开证明另在一次性副本中只 pack 贴图：移除外部 PNG 后内嵌像素仍能加载；再移走未 pack 的链接库后原网格必须不可解析。该探针不写回原固定 v1/v2、不改变工作集，不等于检测任意 `.blend` 依赖、打包所有库或允许用缺失依赖做正式回交。选择工具仍不打开 `.blend`，未知依赖不能标闭合。
+
 
 ## 完整包恢复后的原生续做
 
