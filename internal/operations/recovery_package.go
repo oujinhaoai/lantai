@@ -230,11 +230,19 @@ func writeRecoveryPackage(ctx context.Context, snapshot, target string, keyID id
 		return zero, err
 	}
 	temp := f.Name()
+	created, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return zero, err
+	}
 	keepTemp := false
 	defer func() {
 		_ = f.Close()
 		if !keepTemp {
-			_ = os.Remove(temp)
+			// A displaced writer no longer owns the entry at its old name.
+			if current, e := os.Lstat(temp); e == nil && os.SameFile(created, current) {
+				_ = os.Remove(temp)
+			}
 		}
 	}()
 	stage = "write"
@@ -281,7 +289,8 @@ func writeRecoveryPackage(ctx context.Context, snapshot, target string, keyID id
 			return zero, err
 		}
 	}
-	if _, err = f.Write(h.Sum(nil)); err != nil {
+	// Include the footer in the expected whole-file digest for readback.
+	if _, err = w.Write(h.Sum(nil)); err != nil {
 		return zero, err
 	}
 	stage = "file_sync"
@@ -300,6 +309,9 @@ func writeRecoveryPackage(ctx context.Context, snapshot, target string, keyID id
 	_ = verified.Close()
 	if err != nil {
 		return zero, err
+	}
+	if !os.SameFile(created, tempInfo) || info.SHA256 != hex.EncodeToString(h.Sum(nil)) {
+		return zero, packageAccessError("changed")
 	}
 	if err = check(); err != nil {
 		return zero, err

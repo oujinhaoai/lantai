@@ -70,6 +70,32 @@
           "maxLength": 128,
           "type": "string"
         }
+      },
+      "RunnerAfter": {
+        "description": "同一范围上一页的 next_cursor。任务和运行满页时继续读取，末页可能为空。",
+        "in": "query",
+        "name": "after",
+        "schema": {
+          "$ref": "#/components/schemas/Ulid"
+        }
+      },
+      "RunnerLimit": {
+        "in": "query",
+        "name": "limit",
+        "schema": {
+          "default": 20,
+          "maximum": 20,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "RunnerProject": {
+        "in": "query",
+        "name": "project_id",
+        "required": true,
+        "schema": {
+          "$ref": "#/components/schemas/Ulid"
+        }
       }
     },
     "responses": {
@@ -11831,6 +11857,297 @@
         ],
         "type": "object"
       },
+      "RunnerNodes": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "alias": {
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+                  "type": "string"
+                },
+                "device_id": {
+                  "$ref": "#/components/schemas/Ulid"
+                },
+                "expires_at": {
+                  "$ref": "#/components/schemas/Timestamp"
+                },
+                "last_seen_at": {
+                  "$ref": "#/components/schemas/Timestamp"
+                },
+                "registration_state": {
+                  "enum": [
+                    "pending",
+                    "active",
+                    "revoked",
+                    "expired"
+                  ],
+                  "type": "string"
+                },
+                "revision": {
+                  "$ref": "#/components/schemas/Revision"
+                }
+              },
+              "required": [
+                "device_id",
+                "alias",
+                "registration_state",
+                "revision",
+                "expires_at",
+                "last_seen_at"
+              ],
+              "type": "object"
+            },
+            "maxItems": 20,
+            "type": "array"
+          },
+          "live_probe": {
+            "const": false,
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "$ref": "#/components/schemas/Ulid"
+          },
+          "project_id": {
+            "$ref": "#/components/schemas/Ulid"
+          },
+          "schema": {
+            "enum": [
+              "lantai.client-runner-nodes/v1"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "schema",
+          "project_id",
+          "items",
+          "live_probe"
+        ],
+        "type": "object"
+      },
+      "RunnerQueue": {
+        "additionalProperties": false,
+        "properties": {
+          "complete": {
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RunnerTask"
+            },
+            "maxItems": 20,
+            "type": "array"
+          },
+          "next_cursor": {
+            "$ref": "#/components/schemas/Ulid"
+          },
+          "project_id": {
+            "$ref": "#/components/schemas/Ulid"
+          },
+          "read_only": {
+            "const": true,
+            "type": "boolean"
+          },
+          "schema": {
+            "enum": [
+              "lantai.client-runner-queue/v1"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "schema",
+          "project_id",
+          "items",
+          "complete",
+          "read_only"
+        ],
+        "type": "object"
+      },
+      "RunnerRun": {
+        "additionalProperties": false,
+        "properties": {
+          "attempt_id": {
+            "$ref": "#/components/schemas/Ulid"
+          },
+          "budget_limits": {
+            "$ref": "#/components/schemas/LantaiAgentExecutionDefsV1BudgetLimits"
+          },
+          "checkpoints": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "human_inputs": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "result_digest": {
+            "$ref": "#/components/schemas/Digest"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/Revision"
+          },
+          "run_id": {
+            "$ref": "#/components/schemas/Ulid"
+          },
+          "run_state": {
+            "$ref": "#/components/schemas/CommonV1ExecutionTaskRunState"
+          },
+          "server_usage": {
+            "$ref": "#/components/schemas/LantaiAgentExecutionDefsV1BudgetUsage"
+          },
+          "task_round": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "termination_confirmed": {
+            "type": "boolean"
+          },
+          "unresolved_effects": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "run_id",
+          "revision",
+          "task_round",
+          "run_state",
+          "server_usage",
+          "budget_limits",
+          "termination_confirmed",
+          "unresolved_effects",
+          "checkpoints",
+          "human_inputs"
+        ],
+        "type": "object"
+      },
+      "RunnerStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "complete": {
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RunnerRun"
+            },
+            "maxItems": 20,
+            "type": "array"
+          },
+          "next_cursor": {
+            "$ref": "#/components/schemas/Ulid"
+          },
+          "project_id": {
+            "$ref": "#/components/schemas/Ulid"
+          },
+          "receipt_status": {
+            "description": "matched 仅表示本人交付回执与当前轮次和修订相符。过期或绑定变化为 stale，缺失或不可见为 unobserved。",
+            "enum": [
+              "matched",
+              "stale",
+              "unobserved"
+            ],
+            "type": "string"
+          },
+          "submit_operation_id": {
+            "$ref": "#/components/schemas/Ulid"
+          },
+          "task": {
+            "$ref": "#/components/schemas/RunnerTask"
+          },
+          "task_round": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "project_id",
+          "task",
+          "task_round",
+          "receipt_status",
+          "items",
+          "complete"
+        ],
+        "type": "object"
+      },
+      "RunnerTask": {
+        "additionalProperties": false,
+        "properties": {
+          "attempt_id": {
+            "$ref": "#/components/schemas/Ulid"
+          },
+          "attempt_state": {
+            "$ref": "#/components/schemas/LantaiTasksDefsV1AttemptState"
+          },
+          "expires_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "priority": {
+            "enum": [
+              "P0",
+              "P1",
+              "P2",
+              "P3"
+            ],
+            "type": "string"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/Revision"
+          },
+          "seat_state": {
+            "$ref": "#/components/schemas/LantaiTasksDefsV1SeatState"
+          },
+          "selection": {
+            "enum": [
+              "manual_selection_candidate",
+              "await_human_review",
+              "reconciliation_or_cancel_review",
+              "inspect_original_runner_or_manual_state",
+              "not_open",
+              "outside_text_runner_scope",
+              "terminal"
+            ],
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/LantaiTasksDefsV1TaskState"
+          },
+          "task_id": {
+            "$ref": "#/components/schemas/Ulid"
+          },
+          "type": {
+            "enum": [
+              "produce",
+              "ingest",
+              "qa",
+              "review",
+              "curate",
+              "maintain",
+              "question"
+            ],
+            "type": "string"
+          },
+          "unresolved_effects": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "task_id",
+          "revision",
+          "type",
+          "state",
+          "priority",
+          "seat_state",
+          "unresolved_effects",
+          "selection"
+        ],
+        "type": "object"
+      },
       "SensitiveRequest": {
         "additionalProperties": false,
         "description": "Closed identity command JSON matches the selected core action. Backup actions accept BackupApproval only in challenges; submit the verified grant through the backup route, never identity/commands. Challenge can reuse operation_id; execute requires grant_id and forbids operation_id. No generic action dispatch.",
@@ -17420,6 +17737,119 @@
           }
         },
         "summary": "条件追加固定版本的来源权利证据"
+      }
+    },
+    "/api/v1/runner/nodes": {
+      "get": {
+        "operationId": "getRunnerNodes",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RunnerProject"
+          },
+          {
+            "$ref": "#/components/parameters/RunnerAfter"
+          },
+          {
+            "$ref": "#/components/parameters/RunnerLimit"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunnerNodes"
+                }
+              }
+            },
+            "description": "当前会话可见的只读摘要"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "本人已授权的设备登记观察。不探测在线状态或执行能力。",
+        "tags": [
+          "collaboration"
+        ]
+      }
+    },
+    "/api/v1/runner/queue": {
+      "get": {
+        "operationId": "getRunnerQueue",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RunnerProject"
+          },
+          {
+            "$ref": "#/components/parameters/RunnerAfter"
+          },
+          {
+            "$ref": "#/components/parameters/RunnerLimit"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunnerQueue"
+                }
+              }
+            },
+            "description": "当前会话可见的只读摘要"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "单项目文稿候选预览。仅反映任务形状，不代表已入队、可领取或获准执行。",
+        "tags": [
+          "collaboration"
+        ]
+      }
+    },
+    "/api/v1/runner/status": {
+      "get": {
+        "operationId": "getRunnerStatus",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RunnerProject"
+          },
+          {
+            "in": "query",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Ulid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/RunnerAfter"
+          },
+          {
+            "$ref": "#/components/parameters/RunnerLimit"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunnerStatus"
+                }
+              }
+            },
+            "description": "当前会话可见的只读摘要"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "单任务及按 ID 分页的 TaskRun 观察。仅匹配本人当前交付回执，不推断本机阶段、计费或人审。",
+        "tags": [
+          "collaboration"
+        ]
       }
     },
     "/api/v1/search/candidates": {

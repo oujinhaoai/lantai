@@ -41,7 +41,9 @@ func reopenApplication(t *testing.T, e *env, config ...storage.Config) *applicat
 // 可控时钟上重新打开；实例、身份与时钟参数由夹具补齐。
 func reopenApplicationWith(t *testing.T, e *env, opts application.Options) *application.App {
 	t.Helper()
-	e.xfer.Close()
+	if e.xfer != nil {
+		e.xfer.Close()
+	}
 	home := e.inst.Layout().Home
 	if err := e.inst.Close(context.Background()); err != nil {
 		t.Fatal(err)

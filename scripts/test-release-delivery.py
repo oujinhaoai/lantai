@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Actual exported images/bundles: fresh install and a direct retained-volume upgrade.
+"""Actual exported images/bundles: fresh install and a schema-checked upgrade.
 
 Only random disposable Docker projects and synthetic identities are used. Runtime
 keys, sessions, enrollment bodies and TLS private keys never enter the evidence.
@@ -26,7 +26,9 @@ import time
 from release_bundle import extract_verified_archive, sha256, validate_static, require_local_docker
 from historical_baseline import SCOPE, verify_subset
 from release_image_identity import archive_identity, verified_runtime_id
-from release_upgrade import assert_retained_upgrade, schema_upgrade_mode
+from release_upgrade import (INDEX_MODE, RUNTIME_MODE, assert_retained_upgrade, schema_upgrade_mode,
+                             schema_versions, upgrade_evidence_passed)
+import release_index_migration
 import release_migration
 from release_backup import prepare_backup_command
 
@@ -240,11 +242,11 @@ class Instance:
               and str(missing) in denied.stderr and "does not exist" in denied.stderr)
         return True
 
-    def backup_smoke(self, manifest):
+    def backup_smoke(self, manifest, *, timeout_seconds=120):
         cid = self.cid()
         command = self.compose + ["exec", "-T", "core", "lantai", "backup-online", "-home", "/var/lib/lantai"]
-        job = json.loads(run(command + ["-wait=false", "-timeout-seconds", "120"]))
-        deadline = time.monotonic() + 125
+        job = json.loads(run(command + ["-wait=false", "-timeout-seconds", str(timeout_seconds)]))
+        deadline = time.monotonic() + timeout_seconds + 5
         while job["state"] in {"draining", "backing_up", "cancelling"} and time.monotonic() < deadline:
             time.sleep(0.2)
             job = json.loads(run(command + ["-status", job["id"]]))
@@ -260,21 +262,24 @@ class Instance:
         check("backup manifest excludes key and setup directories", all(
             not any(part in {"secrets", "keys", "setup"} for part in item["path"].split("/"))
             for item in verified["files"]))
+        self.verified_backup_job = job
         self.ready()
         return job["id"]
 
     def request(self, path, payload=None, credential=None, key=None):
-        connection = http.client.HTTPSConnection("localhost", self.port, context=self.context, timeout=10)
+        binary = isinstance(payload, bytes)
+        connection = http.client.HTTPSConnection("localhost", self.port, context=self.context,
+                                                timeout=45 if path.startswith("/setup/recovery/") else 10)
         headers = {"Origin": self.origin}
         if credential:
             headers["Authorization"] = "Bearer " + credential
         if key:
             headers["Idempotency-Key"] = key
         if payload is not None:
-            headers["Content-Type"] = "application/json"
+            headers["Content-Type"] = "application/octet-stream" if binary else "application/json"
         try:
             connection.request("POST" if payload is not None else "GET", path,
-                               json.dumps(payload) if payload is not None else None, headers)
+                               json.dumps(payload) if payload is not None and not binary else payload, headers)
             response = connection.getresponse()
             return response.status, response.read(), dict(response.getheaders())
         finally:
@@ -316,7 +321,7 @@ class Instance:
         offset = value[-1] & 15
         return str((struct.unpack(">I", value[offset:offset + 4])[0] & 0x7fffffff) % 1000000).zfill(6)
 
-    def initialize_and_seed(self, cli):
+    def setup_claim(self):
         if self.initialized:
             raise RuntimeError("refusing to reinitialize an existing test instance")
         self.initialized = True
@@ -328,6 +333,10 @@ class Instance:
         code = json.loads(claim.read_text())["code"]
         claim.unlink()
         PRIVATE_VALUES.append(code)
+        return code
+
+    def initialize_and_seed(self, cli):
+        code = self.setup_claim()
         status, body, _ = self.request("/setup/begin", {"name": self.name, "password": self.password}, code)
         check("protected synthetic administrator enrollment", status == 200)
         registration = json.loads(body)
@@ -612,13 +621,18 @@ def main():
             release_migration.worker(upgrade.cid(), new["core_image"]["tag"]))
         mode = schema_upgrade_mode(compatibility)
         RESULT["upgrade_mode"] = mode
-        RESULT["schema_versions_before"] = {row["database"]: {key: row[key] for key in ("applied_version", "latest_version")} for row in compatibility["databases"]}
-        if mode == "runtime14-to15-offline-migration":
+        RESULT["schema_versions_before"] = schema_versions(compatibility)
+        if mode == INDEX_MODE:
+            check("index migration requires incompatible old schema", status == 1)
+            release_index_migration.run_index_migration_recovery(sys.modules[__name__], upgrade, new, old,
+                web, deployment, old_web, old_deployment, new_cli, old_cli, work, evidence, instances,
+                candidate_no_create and baseline_no_create, compatibility)
+        elif mode == RUNTIME_MODE:
             check("migration requires incompatible old schema", status != 0)
             release_migration.run_migration_recovery(sys.modules[__name__], upgrade, new, old,
                 web, deployment, old_web, old_deployment, new_cli, old_cli, work, evidence, instances,
                 candidate_no_create and baseline_no_create)
-        else:
+        elif mode == "same-schema" and status == 0:
             RESULT["phase"] = "direct current-baseline to target retained-volume upgrade"
             upgrade.change_caddy(new["caddy_image"]["tag"])
             upgrade.web = web
@@ -666,6 +680,9 @@ def main():
             check("rollback keeps original mounts", upgrade.mounts() == mounts)
             upgrade.static(old["web"]["files"])
             RESULT["rollback_passed"] = True
+        else:
+            raise RuntimeError("doctor status does not permit a supported upgrade")
+        check("upgrade and recovery evidence matches the observed transition", upgrade_evidence_passed(RESULT))
         for instance in instances:
             logs = run(instance.compose + ["logs", "--no-color"])
             check("ordinary container logs exclude all synthetic credentials", not any(x in logs for x in PRIVATE_VALUES if x))

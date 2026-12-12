@@ -25,6 +25,8 @@ import {
   type Session,
 } from "./api";
 import "./style.css";
+import { useRead } from "./use-read";
+import { RunnerView } from "./runner-view";
 import { AssetVersionView } from "./asset-version-view";
 import { AssetLibrary } from "./asset-management";
 import { canManageBackups } from "./backup-management";
@@ -197,34 +199,6 @@ function Empty({ title, children }: { title: string; children: ReactNode }) {
       <p>{children}</p>
     </div>
   );
-}
-function useRead<T>(path: string, expire: Expire) {
-  const [retry, setRetry] = useState(0);
-  const [state, setState] = useState<{
-    key: string;
-    data?: T;
-    error?: unknown;
-  }>({ key: "" });
-  const key = `${path}|${retry}`;
-  useEffect(() => {
-    const controller = new AbortController();
-    api<T>(path, { signal: controller.signal })
-      .then((data) => {
-        if (!controller.signal.aborted) setState({ key, data });
-      })
-      .catch((error) => {
-        if (!controller.signal.aborted) {
-          if (isSessionError(error)) expire(error);
-          else setState({ key, error });
-        }
-      });
-    return () => controller.abort();
-  }, [path, retry, key, expire]);
-  return {
-    data: state.key === key ? state.data : undefined,
-    error: state.key === key ? state.error : undefined,
-    reload: () => setRetry((n) => n + 1),
-  };
 }
 function Resource<T>({
   path,
@@ -632,6 +606,9 @@ function ProjectDetail({
   route: string;
   expire: Expire;
 }) {
+  const runner =
+    new URLSearchParams(route.split("?")[1]).get("view") === "runner";
+  const projectPath = `/projects/${encodeURIComponent(projectKey)}`;
   return (
     <Resource<Project>
       path={`/api/v1/projects/${encodeURIComponent(projectKey)}?view=full`}
@@ -658,13 +635,26 @@ function ProjectDetail({
             </span>
             {project.description_pending && <span>部分著录待完成</span>}
           </div>
-          <section>
-            <div className="section-head">
-              <h2>项目资源</h2>
-              <span>按当前读取权限展示</span>
-            </div>
-            <Search project={project} route={route} expire={expire} />
-          </section>
+          {runner ? (
+            <RunnerView
+              projectID={project.project_id}
+              expire={expire}
+              back={href(projectPath)}
+            />
+          ) : (
+            <section>
+              <div className="section-head">
+                <h2>项目资源</h2>
+                <a
+                  className="secondary"
+                  href={href(`${projectPath}?view=runner`)}
+                >
+                  Runner 只读视图 <Icon kind="arrow" size={16} />
+                </a>
+              </div>
+              <Search project={project} route={route} expire={expire} />
+            </section>
+          )}
         </>
       )}
     </Resource>

@@ -1,6 +1,16 @@
-# 原地升级：rc.5 到包含备份管理的候选版
+# 保留原卷升级与独立恢复
 
-默认源版本为正式 rc.5 `d27a06fe0af55e205a19e8f95f0764167e217741`。目标候选版的 SHA/image ID/版本与 rc.5→目标的直接升级、备份和回退证据以本次 manifest 为准；候选包生成不等于正式发布或 NAS 验收。仅在原项目操作。
+先核对本次清单的 `delivery_smoke.upgrade_mode` 和实际五库诊断。只有 `same-schema` 可按下文的直接替换及有条件原卷回退流程操作。没有匹配版本对的验收证据、同时有多库变化或存在其他启动阻塞时停止。
+
+## 仅 index 2→3
+
+`index2-to3-offline-migration` 要求 main、ledger、runtime、events 四库版本全部不变。旧实例在目标程序下应仅报告 `migration_required`。保留原项目、卷、密钥、配置模板和权限。停写后用旧程序捕获完整备份，核验快照目录及单独的 `recovery.lantai`，在原实例停机时用目标程序执行 `lantai migrate -home <data-root> -backup <complete-backup-dir> -json`。传入已核验的快照目录。报告必须只应用 index 的第 3 号迁移。
+
+迁移完成时倒排仍待重建。正常 `start` 或 `serve` 首次启动会在开放 HTTP 监听前重建，待就绪且固定版本、候选和权限核对通过后再恢复写入。失败时保留现场，核对 `doctor -json` 和原迁移绑定，不删索引、不重置版本记录。回退只能由原程序将升级前完整包恢复到独立空目标，重建管理员凭据并完成恢复审定。原实例保持离线，另行核对捕获后的变更。禁止对已迁移卷直接启动旧程序。
+
+## 同 schema 的历史直接升级基线
+
+历史同 schema 验证的源版本为正式 rc.5 `d27a06fe0af55e205a19e8f95f0764167e217741`。目标候选版的 SHA/image ID/版本与 rc.5→目标的直接升级、备份和回退证据以本次 manifest 为准；候选包生成不等于正式发布或 NAS 验收。仅在原项目操作。
 
 ## runtime 14→15 版本对
 

@@ -3199,6 +3199,61 @@ paths:
       summary: rights/cancel
       tags:
         - collaboration
+  /api/v1/runner/queue:
+    get:
+      operationId: getRunnerQueue
+      summary: 单项目文稿候选预览。仅反映任务形状，不代表已入队、可领取或获准执行。
+      tags: [collaboration]
+      parameters:
+        - $ref: '#/components/parameters/RunnerProject'
+        - $ref: '#/components/parameters/RunnerAfter'
+        - $ref: '#/components/parameters/RunnerLimit'
+      responses:
+        '200':
+          description: 当前会话可见的只读摘要
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RunnerQueue'}
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/runner/status:
+    get:
+      operationId: getRunnerStatus
+      summary: 单任务及按 ID 分页的 TaskRun 观察。仅匹配本人当前交付回执，不推断本机阶段、计费或人审。
+      tags: [collaboration]
+      parameters:
+        - $ref: '#/components/parameters/RunnerProject'
+        - in: query
+          name: task_id
+          required: true
+          schema: {$ref: '../schemas/common/v1/defs.schema.json#/$defs/ulid'}
+        - $ref: '#/components/parameters/RunnerAfter'
+        - $ref: '#/components/parameters/RunnerLimit'
+      responses:
+        '200':
+          description: 当前会话可见的只读摘要
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RunnerStatus'}
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/runner/nodes:
+    get:
+      operationId: getRunnerNodes
+      summary: 本人已授权的设备登记观察。不探测在线状态或执行能力。
+      tags: [collaboration]
+      parameters:
+        - $ref: '#/components/parameters/RunnerProject'
+        - $ref: '#/components/parameters/RunnerAfter'
+        - $ref: '#/components/parameters/RunnerLimit'
+      responses:
+        '200':
+          description: 当前会话可见的只读摘要
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RunnerNodes'}
+        default:
+          $ref: '#/components/responses/Error'
   /api/v1/task-runs:
     get:
       operationId: getTaskRuns
@@ -6452,6 +6507,91 @@ components:
         - run_id
         - stopped
       type: object
+    RunnerTask:
+      type: object
+      additionalProperties: false
+      required: [task_id, revision, type, state, priority, seat_state, unresolved_effects, selection]
+      properties:
+        task_id: {$ref: '../schemas/common/v1/defs.schema.json#/$defs/ulid'}
+        revision: {$ref: '../schemas/common/v1/defs.schema.json#/$defs/revision'}
+        type: {type: string, enum: [produce, ingest, qa, review, curate, maintain, question]}
+        state: {$ref: '../schemas/tasks/v1/defs.schema.json#/$defs/task_state'}
+        priority: {type: string, enum: [P0, P1, P2, P3]}
+        seat_state: {$ref: '../schemas/tasks/v1/defs.schema.json#/$defs/seat_state'}
+        attempt_id: {$ref: '../schemas/common/v1/defs.schema.json#/$defs/ulid'}
+        attempt_state: {$ref: '../schemas/tasks/v1/defs.schema.json#/$defs/attempt_state'}
+        expires_at: {$ref: '../schemas/common/v1/defs.schema.json#/$defs/timestamp'}
+        unresolved_effects: {type: integer, minimum: 0}
+        selection:
+          type: string
+          enum: [manual_selection_candidate, await_human_review, reconciliation_or_cancel_review, inspect_original_runner_or_manual_state, not_open, outside_text_runner_scope, terminal]
+    RunnerQueue:
+      type: object
+      additionalProperties: false
+      required: [schema, project_id, items, complete, read_only]
+      properties:
+        schema: {type: string, enum: [lantai.client-runner-queue/v1]}
+        project_id: {$ref: '../schemas/common/v1/defs.schema.json#/$defs/ulid'}
+        items: {type: array, maxItems: 20, items: {$ref: '#/components/schemas/RunnerTask'}}
+        complete: {type: boolean}
+        next_cursor: {$ref: '../schemas/common/v1/defs.schema.json#/$defs/ulid'}
+        read_only: {type: boolean, const: true}
+    RunnerRun:
+      type: object
+      additionalProperties: false
+      required: [run_id, revision, task_round, run_state, server_usage, budget_limits, termination_confirmed, unresolved_effects, checkpoints, human_inputs]
+      properties:
+        run_id: {$ref: '../schemas/common/v1/defs.schema.json#/$defs/ulid'}
+        revision: {$ref: '../schemas/common/v1/defs.schema.json#/$defs/revision'}
+        task_round: {type: integer, minimum: 1}
+        attempt_id: {$ref: '../schemas/common/v1/defs.schema.json#/$defs/ulid'}
+        run_state: {$ref: '../schemas/common/v1/execution.schema.json#/$defs/task_run_state'}
+        server_usage: {$ref: '../schemas/agent-execution/v1/defs.schema.json#/$defs/budget_usage'}
+        budget_limits: {$ref: '../schemas/agent-execution/v1/defs.schema.json#/$defs/budget_limits'}
+        termination_confirmed: {type: boolean}
+        unresolved_effects: {type: integer, minimum: 0}
+        checkpoints: {type: integer, minimum: 0}
+        human_inputs: {type: integer, minimum: 0}
+        result_digest: {$ref: '../schemas/common/v1/defs.schema.json#/$defs/digest'}
+    RunnerStatus:
+      type: object
+      additionalProperties: false
+      required: [project_id, task, task_round, receipt_status, items, complete]
+      properties:
+        project_id: {$ref: '../schemas/common/v1/defs.schema.json#/$defs/ulid'}
+        task: {$ref: '#/components/schemas/RunnerTask'}
+        task_round: {type: integer, minimum: 1}
+        receipt_status:
+          description: matched 仅表示本人交付回执与当前轮次和修订相符。过期或绑定变化为 stale，缺失或不可见为 unobserved。
+          type: string
+          enum: [matched, stale, unobserved]
+        submit_operation_id: {$ref: '../schemas/common/v1/defs.schema.json#/$defs/ulid'}
+        items: {type: array, maxItems: 20, items: {$ref: '#/components/schemas/RunnerRun'}}
+        complete: {type: boolean}
+        next_cursor: {$ref: '../schemas/common/v1/defs.schema.json#/$defs/ulid'}
+    RunnerNodes:
+      type: object
+      additionalProperties: false
+      required: [schema, project_id, items, live_probe]
+      properties:
+        schema: {type: string, enum: [lantai.client-runner-nodes/v1]}
+        project_id: {$ref: '../schemas/common/v1/defs.schema.json#/$defs/ulid'}
+        live_probe: {type: boolean, const: false}
+        next_cursor: {$ref: '../schemas/common/v1/defs.schema.json#/$defs/ulid'}
+        items:
+          type: array
+          maxItems: 20
+          items:
+            type: object
+            additionalProperties: false
+            required: [device_id, alias, registration_state, revision, expires_at, last_seen_at]
+            properties:
+              device_id: {$ref: '../schemas/common/v1/defs.schema.json#/$defs/ulid'}
+              alias: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$'}
+              registration_state: {type: string, enum: [pending, active, revoked, expired]}
+              revision: {$ref: '../schemas/common/v1/defs.schema.json#/$defs/revision'}
+              expires_at: {$ref: '../schemas/common/v1/defs.schema.json#/$defs/timestamp'}
+              last_seen_at: {$ref: '../schemas/common/v1/defs.schema.json#/$defs/timestamp'}
     M2AgentexecutionRecord:
       additionalProperties: false
       properties:
@@ -9513,6 +9653,20 @@ components:
         recorded_at:
           $ref: ../schemas/common/v1/defs.schema.json#/$defs/timestamp
   parameters:
+    RunnerProject:
+      in: query
+      name: project_id
+      required: true
+      schema: {$ref: '../schemas/common/v1/defs.schema.json#/$defs/ulid'}
+    RunnerAfter:
+      in: query
+      name: after
+      description: 同一范围上一页的 next_cursor。任务和运行满页时继续读取，末页可能为空。
+      schema: {$ref: '../schemas/common/v1/defs.schema.json#/$defs/ulid'}
+    RunnerLimit:
+      in: query
+      name: limit
+      schema: {type: integer, minimum: 1, maximum: 20, default: 20}
     GrantID:
       name: grant_id
       in: path

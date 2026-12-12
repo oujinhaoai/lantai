@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"time"
 
 	ax "github.com/oujinhaoai/lantai/internal/agent_execution"
 	ae "github.com/oujinhaoai/lantai/internal/contract/agentexec"
@@ -21,59 +20,19 @@ import (
 	"github.com/oujinhaoai/lantai/internal/contract/execution"
 	"github.com/oujinhaoai/lantai/internal/contract/ids"
 	"github.com/oujinhaoai/lantai/internal/tasks"
+	"github.com/oujinhaoai/lantai/internal/transport/runnerview"
 )
 
-const runnerListLimit = 20
+type RunnerQueueItem = runnerview.QueueItem
+type RunnerQueue = runnerview.Queue
+type RunnerNodeItem = runnerview.NodeItem
+type RunnerNodes = runnerview.Nodes
 
-type RunnerQueueItem struct {
-	TaskID            ids.ID `json:"task_id"`
-	Revision          int64  `json:"revision"`
-	Type              string `json:"type"`
-	State             string `json:"state"`
-	Priority          string `json:"priority"`
-	SeatState         string `json:"seat_state"`
-	AttemptID         ids.ID `json:"attempt_id,omitempty"`
-	AttemptState      string `json:"attempt_state,omitempty"`
-	ExpiresAt         string `json:"expires_at,omitempty"`
-	UnresolvedEffects int    `json:"unresolved_effects"`
-	Selection         string `json:"selection"`
-}
-type RunnerQueue struct {
-	Schema     string            `json:"schema"`
-	ProjectID  ids.ID            `json:"project_id"`
-	Items      []RunnerQueueItem `json:"items"`
-	Complete   bool              `json:"complete"`
-	NextCursor ids.ID            `json:"next_cursor,omitempty"`
-	ReadOnly   bool              `json:"read_only"`
-}
+func textTaskShape(v tasks.View) bool { return runnerview.TextTaskShape(v) }
 
-func textTaskShape(v tasks.View) bool {
-	return v.Task.Type == "produce" && len(v.Task.Input.Refs) == 0 && len(v.Meta.Checkouts) == 0 && len(v.Task.ExpectedOutputs) == 1 && v.Task.ExpectedOutputs[0].AssetType == "doc" && v.Task.ExpectedOutputs[0].CandidateCount == 1
-}
-func queueSelection(v tasks.View) string {
-	if v.Meta.CancelRequested || (v.Attempt != nil && v.Attempt.Reconciliation.UnresolvedEffects > 0) {
-		return "reconciliation_or_cancel_review"
-	}
-	if v.Task.State == "submitted" {
-		return "await_human_review"
-	}
-	if v.Task.State == "done" || v.Task.State == "cancelled" {
-		return "terminal"
-	}
-	if !textTaskShape(v) {
-		return "outside_text_runner_scope"
-	}
-	if v.Task.State == "todo" && v.Seat.State == "open" {
-		if v.Seat.LastLeaseFence != 0 {
-			return "inspect_original_runner_or_manual_state"
-		}
-		return "manual_selection_candidate"
-	}
-	return "not_open"
-}
 func (c *Client) RunnerQueue(ctx context.Context, project, after ids.ID, limit int) (RunnerQueue, error) {
-	out := RunnerQueue{Schema: "lantai.client-runner-queue/v1", ProjectID: project, ReadOnly: true, Items: []RunnerQueueItem{}}
-	if !project.Valid() || (after != "" && !after.Valid()) || limit < 1 || limit > runnerListLimit {
+	out := runnerview.EmptyQueue(project)
+	if !project.Valid() || (after != "" && !after.Valid()) || limit < 1 || limit > runnerview.Limit {
 		return out, runnerInvalid("one project and page 1-20 required")
 	}
 	q := url.Values{"project_id": {string(project)}, "limit": {fmt.Sprint(limit)}}
@@ -110,15 +69,9 @@ func (c *Client) RunnerQueue(ctx context.Context, project, after ids.ID, limit i
 		if err = r.Decode(&view); err != nil {
 			return out, err
 		}
-		if view.Task.ID != item.ID || view.Task.ProjectID != project || view.Task.Revision < item.Revision || view.Seat.TaskID != item.ID || !view.Seat.ID.Valid() {
-			return out, runnerInvalid("task view binding changed")
-		}
-		row := RunnerQueueItem{TaskID: item.ID, Revision: view.Task.Revision, Type: view.Task.Type, State: string(view.Task.State), Priority: view.Task.Priority, SeatState: string(view.Seat.State), Selection: queueSelection(view)}
-		if a := view.Attempt; a != nil {
-			if a.TaskID != item.ID || a.SeatID != view.Seat.ID || a.ID != view.Seat.CurrentAttemptID {
-				return out, runnerInvalid("attempt view binding changed")
-			}
-			row.AttemptID, row.AttemptState, row.ExpiresAt, row.UnresolvedEffects = a.ID, string(a.State), a.ExpiresAt, a.Reconciliation.UnresolvedEffects
+		row, err := runnerview.Task(view, project, item.ID, item.Revision)
+		if err != nil {
+			return out, err
 		}
 		out.Items = append(out.Items, row)
 	}
@@ -129,25 +82,9 @@ func (c *Client) RunnerQueue(ctx context.Context, project, after ids.ID, limit i
 	return out, nil
 }
 
-type RunnerNodeItem struct {
-	ID         ids.ID    `json:"device_id"`
-	Alias      string    `json:"alias"`
-	State      string    `json:"registration_state"`
-	Revision   int64     `json:"revision"`
-	ExpiresAt  time.Time `json:"expires_at"`
-	LastSeenAt time.Time `json:"last_seen_at"`
-}
-type RunnerNodes struct {
-	Schema     string           `json:"schema"`
-	ProjectID  ids.ID           `json:"project_id"`
-	Items      []RunnerNodeItem `json:"items"`
-	NextCursor string           `json:"next_cursor,omitempty"`
-	LiveProbe  bool             `json:"live_probe"`
-}
-
 func (c *Client) RunnerNodes(ctx context.Context, project, after ids.ID, limit int) (RunnerNodes, error) {
-	out := RunnerNodes{Schema: "lantai.client-runner-nodes/v1", ProjectID: project, Items: []RunnerNodeItem{}}
-	if !project.Valid() || (after != "" && !after.Valid()) || limit < 1 || limit > runnerListLimit {
+	out := runnerview.EmptyNodes(project)
+	if !project.Valid() || (after != "" && !after.Valid()) || limit < 1 || limit > runnerview.Limit {
 		return out, runnerInvalid("one project and page 1-20 required")
 	}
 	q := url.Values{"project_id": {string(project)}, "limit": {fmt.Sprint(limit)}}
@@ -162,22 +99,7 @@ func (c *Client) RunnerNodes(ctx context.Context, project, after ids.ID, limit i
 	if err = r.Decode(&page); err != nil {
 		return out, err
 	}
-	if page.Items == nil || len(page.Items) > limit {
-		return out, runnerInvalid("invalid device page")
-	}
-	prev := after
-	for _, d := range page.Items {
-		if !d.ID.Valid() || d.ID <= prev || d.ProjectID != project || d.Revision < 1 {
-			return out, runnerInvalid("device page binding changed")
-		}
-		prev = d.ID
-		out.Items = append(out.Items, RunnerNodeItem{ID: d.ID, Alias: d.Alias, State: d.State, Revision: d.Revision, ExpiresAt: d.ExpiresAt, LastSeenAt: d.LastSeenAt})
-	}
-	if page.NextCursor != "" && ids.ID(page.NextCursor) != prev {
-		return out, runnerInvalid("device page cursor changed")
-	}
-	out.NextCursor = page.NextCursor
-	return out, nil
+	return runnerview.Registrations(page, project, after, limit)
 }
 
 type RunnerStatus struct {
@@ -275,22 +197,21 @@ func (c *Client) InspectTextRunner(ctx context.Context, dir string) (RunnerStatu
 	if err = r.Decode(&run); err != nil {
 		return out, err
 	}
-	if run.Run.ID != out.RunID || run.Run.TaskID != out.TaskID || run.ProjectID != out.ProjectID || run.Run.SeatID != v.Seat.ID {
-		return out, runnerInvalid("current run binding differs")
+	observed, err := runnerview.Observe(run, v, out.RunID)
+	if err != nil {
+		return out, err
 	}
 	out.RunVisibility = "observed"
-	out.RunState = string(run.Run.State)
+	out.RunState = observed.RunState
 	out.PlanDigest = j.PlanDigest
-	if run.Result != nil {
-		out.ResultDigest = run.Result.ResultDigest
-	}
+	out.ResultDigest = observed.ResultDigest
 	out.Observation = j.Observation
-	out.ServerUsage = &run.Usage
-	out.BudgetLimits = &run.Profile.BudgetLimits
-	out.TerminationConfirmed = run.Run.Termination.Confirmed
-	out.UnresolvedEffects = max(out.UnresolvedEffects, run.Run.Termination.UnresolvedEffects)
-	out.Checkpoints = len(run.Checkpoints)
-	out.HumanInputs = len(run.Inputs)
+	out.ServerUsage = &observed.ServerUsage
+	out.BudgetLimits = &observed.BudgetLimits
+	out.TerminationConfirmed = observed.TerminationConfirmed
+	out.UnresolvedEffects = max(out.UnresolvedEffects, observed.UnresolvedEffects)
+	out.Checkpoints = observed.Checkpoints
+	out.HumanInputs = observed.HumanInputs
 	if out.UnresolvedEffects > 0 || run.Run.State == execution.RunNeedsReconciliation || out.PendingCommand || j.Phase == "dispatched" {
 		out.Guidance = "reconciliation_required_no_automatic_redispatch"
 	} else if v.Task.State == "submitted" {

@@ -12,6 +12,8 @@ on:
       - scripts/release_bundle.py
       - scripts/release_upgrade.py
       - scripts/release_migration.py
+      - scripts/release_index_migration.py
+      - scripts/tests/test_release_migration.py
       - scripts/release_backup.py
       - scripts/test-release-backup.py
       - scripts/tests/test_release_backup.py
@@ -37,17 +39,17 @@ on:
       baseline_run:
         description: Original release artifact run for the direct retained-volume upgrade
         required: true
-        default: '38677996246'
+        default: '46951502029'
         type: string
       baseline_artifact:
         description: Exact original release artifact name
         required: true
-        default: lantai-v0.1.0-rc.5-linux-amd64-d27a06fe0af55e205a19e8f95f0764167e217741
+        default: lantai-v0.1.0-rc.9-linux-amd64-61d22d1dace23940b8d8dac47e012a70d271c3d4
         type: string
       baseline_commit:
         description: Exact original release source commit
         required: true
-        default: d27a06fe0af55e205a19e8f95f0764167e217741
+        default: 61d22d1dace23940b8d8dac47e012a70d271c3d4
         type: string
 
 permissions:
@@ -127,9 +129,9 @@ jobs:
       - name: Download original release artifacts (no production state)
         id: baseline
         env:
-          BASE_COMMIT: ${{ inputs.baseline_commit || 'd27a06fe0af55e205a19e8f95f0764167e217741' }}
-          BASE_RUN: ${{ inputs.baseline_run || '38677996246' }}
-          BASE_ARTIFACT: ${{ inputs.baseline_artifact || 'lantai-v0.1.0-rc.5-linux-amd64-d27a06fe0af55e205a19e8f95f0764167e217741' }}
+          BASE_COMMIT: ${{ inputs.baseline_commit || '61d22d1dace23940b8d8dac47e012a70d271c3d4' }}
+          BASE_RUN: ${{ inputs.baseline_run || '46951502029' }}
+          BASE_ARTIFACT: ${{ inputs.baseline_artifact || 'lantai-v0.1.0-rc.9-linux-amd64-61d22d1dace23940b8d8dac47e012a70d271c3d4' }}
           GH_TOKEN: ${{ github.token }}
         run: |
           python3 release-control/scripts/historical_baseline.py \
@@ -142,7 +144,7 @@ jobs:
           BASE_SCOPE: ${{ steps.baseline.outputs.scope }}
           RELEASE_COMMIT: ${{ github.event.pull_request.head.sha || inputs.commit }}
           RELEASE_VERSION: ${{ github.event_name == 'pull_request' && format('v0.0.0-pr.{0}', github.event.number) || inputs.version }}
-          BASE_COMMIT: ${{ inputs.baseline_commit || 'd27a06fe0af55e205a19e8f95f0764167e217741' }}
+          BASE_COMMIT: ${{ inputs.baseline_commit || '61d22d1dace23940b8d8dac47e012a70d271c3d4' }}
           GH_TOKEN: ${{ github.token }}
           RELEASE_OUT: ${{ runner.temp }}/lantai-release-${{ github.run_id }}
         run: |

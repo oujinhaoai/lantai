@@ -754,6 +754,33 @@
       "classification": "cli_mcp"
     },
     {
+      "id": "getRunnerNodes",
+      "route": "GET /api/v1/runner/nodes",
+      "cli": [],
+      "mcp": [],
+      "skill": [],
+      "classification": "human_only",
+      "reason": "The web summary requires the same human device management session as listDevices. No live probe or device access grant."
+    },
+    {
+      "id": "getRunnerQueue",
+      "route": "GET /api/v1/runner/queue",
+      "cli": [],
+      "mcp": [],
+      "skill": [],
+      "classification": "web_only",
+      "reason": "Project task preview for the web UI. The CLI composes its own authorized Task reads."
+    },
+    {
+      "id": "getRunnerStatus",
+      "route": "GET /api/v1/runner/status",
+      "cli": [],
+      "mcp": [],
+      "skill": [],
+      "classification": "web_only",
+      "reason": "Server observations for the web UI. Private runner journals remain local to the CLI."
+    },
+    {
       "id": "getTaskRuns",
       "route": "GET /api/v1/task-runs",
       "cli": [

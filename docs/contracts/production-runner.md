@@ -116,3 +116,15 @@ lantai runner nodes --server https://gateway.example --session-file operator-ses
 `status` 只读已有专用私有 `runner.json` 与精确 Task/TaskRun 当前权限视图，输出 phase、pending 布尔、原/current Attempt、服务端预算/用量、计划与当前封存结果摘要、可用的本机模型观察、检查点与未决状态。不返回 brief/文稿、请求键/请求体、会话、凭据或本机绝对路径。服务端未找到计划内 Run 时仍标 unobserved，不推断“从未执行”；dispatched/原键 pending/未决均要求对账，不重派，checkpointed 需按原计划核对剩余预算。只读视图不会创建状态、获得租约、批准人审、执行恢复或触发模型。
 
 `nodes` 沿原项目人类设备管理 session 读取本人已授权的登记状态/修订、到期和上次观察；不返回 workspace binding，不主动探测或通信设备。active 仅登记状态，`live_probe=false`，不能当在线/GPU/环境就绪；Agent 或异项目不扩大权限。托管队列、自动领取和远程执行、可靠常驻节点心跳与精确成本计量仍未启用。真实设备需其既有批准流程和独立验收。
+
+## 项目内的 Runner 只读视图
+
+从项目详情或协作页打开「Runner 只读视图」。网页沿用当前会话与项目权限，只用 GET 读取[公开契约](../../api/openapi.yaml)中的三个摘要接口。每次请求都需要 `project_id`，每页最多 20 项，可用 `after` 继续读取。刷新重新授权并替换当前页，跨页不保证同一快照。
+
+- `/api/v1/runner/queue` 与 CLI 共用任务分类。候选只表示任务形状匹配，预览不入队、不领取、不派发。
+- `/api/v1/runner/status` 另需 `task_id`。任务和每条可见 TaskRun 分开展示，按轮次与尝试标识标明关联。服务端提供用量、预算、检查点数、停止确认和封存摘要。没有记录时不能断定从未执行。网页不读取私有日志，本机阶段、模型观测与实际费用不可见。
+- `/api/v1/runner/nodes` 只读本人有权查看的设备登记，`live_probe=false`。不显示工作区绑定，不据此推断在线状态。
+
+状态页只核对当前任务的 `tasks.submit` 回执。本人可见、响应未过期且任务修订、轮次、尝试和产出均相符时才显示 `matched` 与操作标识。过期或绑定不符显示 `stale`，缺失或不可见显示 `unobserved`。执行成功不能证明已交付，交付回执也不能代替人审。任务预览和状态接口对应能力 `runner_read`，节点登记对应 `runner_nodes`，均不启用 `managed_runner`。
+
+使用合成数据在进程内验证接口与刷新行为，可运行 `go test ./tests/integration -run '^TestRunnerReadOnlyViews$' -count=1`。网页渲染用例随 `web/` 下的 `npm run test:unit` 运行。

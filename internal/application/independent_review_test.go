@@ -236,10 +236,10 @@ func TestIndependentReviewRepeatedDrainTimeoutAndRecovery(t *testing.T) {
 		t.Fatal(got)
 	}
 	entered, release := make(chan struct{}), make(chan struct{})
-	b.run = func(c context.Context, _ operations.BackupOptions) (operations.BackupManifest, error) {
+	b.run = func(c context.Context, opts operations.BackupOptions) (operations.BackupManifest, error) {
 		close(entered)
 		<-release
-		return operations.BackupManifest{}, c.Err()
+		return a.Backup(c, opts)
 	}
 	j, err = b.Start(BackupRequest{})
 	if err != nil {

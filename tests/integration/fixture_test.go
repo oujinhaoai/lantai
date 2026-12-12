@@ -72,6 +72,25 @@ type env struct {
 
 func newEnv(t *testing.T, cfg storage.Config, limits transfer.Limits) *env {
 	t.Helper()
+	e := newCoreEnv(t, cfg)
+	guard, err := httpauth.NewGuard(e.id, httpauth.Policy{AllowedOrigins: []string{"https://lantai.example.test"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.sched = transfer.New(limits)
+	auth := storage.AuthenticatorFunc(func(r *http.Request) (authz.Context, error) {
+		c, err := guard.Authenticate(r)
+		return c.Context, err
+	})
+	e.xfer = httptest.NewServer(storage.NewTransferHandler(e.storage, auth, e.sched))
+	t.Cleanup(e.xfer.Close)
+
+	return e
+}
+
+// newCoreEnv prepares the same synthetic instance without opening a transfer listener.
+func newCoreEnv(t *testing.T, cfg storage.Config) *env {
+	t.Helper()
 	ctx := t.Context()
 	home := t.TempDir()
 	if err := os.WriteFile(filepath.Join(home, "config.yaml"), []byte("contract: lantai.config/v1\nstorage:\n  min_free_bytes: 1048576\n"), 0o644); err != nil {
@@ -144,18 +163,6 @@ func newEnv(t *testing.T, cfg storage.Config, limits transfer.Limits) *env {
 	e.ledger.SetRevisionVerifier(e.catalog)
 	e.ledger.SetAcceptanceVerifier(e.catalog)
 	e.rights.SetCatalog(e.catalog)
-
-	guard, err := httpauth.NewGuard(e.id, httpauth.Policy{AllowedOrigins: []string{"https://lantai.example.test"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	e.sched = transfer.New(limits)
-	auth := storage.AuthenticatorFunc(func(r *http.Request) (authz.Context, error) {
-		c, err := guard.Authenticate(r)
-		return c.Context, err
-	})
-	e.xfer = httptest.NewServer(storage.NewTransferHandler(e.storage, auth, e.sched))
-	t.Cleanup(e.xfer.Close)
 
 	e.admin = e.login()
 	p, err := e.catalog.CreateProject(ctx, catalog.ProjectRequest{Who: e.admin.Context, IdempotencyKey: e.key(), Key: "pansi", Name: "盘丝洞"})
