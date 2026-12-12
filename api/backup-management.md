@@ -54,7 +54,9 @@
 
 ## 本分支新增完整包下载
 
-完成任务的 `package` 字段包含整包标识、格式、SHA256、大小和 `sensitive: true`。它表示自包含敏感恢复包；旧历史中没有该字段的任务不具有同一含义。
+新任务只有在最终 `recovery.lantai` 通过回读核验且完成记录持久化后才返回 `complete` 和 `package`。其中包含整包标识、格式、SHA256、大小和 `sensitive: true`。快照目录的 `COMPLETE` 仅证明内层快照完成。旧历史中没有 `package` 的任务仍按旧快照处理。
+
+在维护身份验证收尾期间，已受理的取消仍生效。收尾后若发现最终包已移走或变更，任务以 `backup_package_changed` 失败。完成记录写入失败时，当前任务返回 `journal_write_failed` 并省略 `package`。这些情况均不授予下载资格，已落盘文件保留供核查。
 
 先以 `identity.backup_export` 创建并验证 HumanGrant，命令为 `kind: download`、`job_id` 和精确 `package_sha256`，再调用 `POST /api/v1/admin/backups/{id}/download-request`。返回15分钟下载能力，同时给浏览器设置HttpOnly/Secure/SameSite=Strict Cookie。API客户端通过 `X-Lantai-Backup-Download` 头提交返回的短期token。`GET /api/v1/admin/backups/{id}/package` 仍要求同一有效管理员会话；支持Range、If-Range和稳定ETag，拒绝控制身份、跨会话能力和摘要不匹配。token不放入URL或浏览器持久存储。
 

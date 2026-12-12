@@ -83,7 +83,7 @@ func TestOnlineBackupDrainsHTTPAndBackgroundKeepsWholeBackupExclusive(t *testing
 		}
 		close(copying)
 		<-finish
-		return operations.BackupManifest{}, ctx.Err()
+		return a.Backup(ctx, opts)
 	}
 	j, err := b.Start(BackupRequest{})
 	if err != nil {
@@ -206,6 +206,31 @@ func TestOnlineBackupDrainTimeoutRecovers(t *testing.T) {
 	<-finished
 	if got.Error != "timeout" || !a.Instance.Readiness().Ready {
 		t.Fatalf("timeout %+v", got)
+	}
+}
+
+func TestOnlineBackupRejectsSnapshotOnlyResult(t *testing.T) {
+	a := openTestApp(t)
+	b := testBackupControl(t, a)
+	// Return the real lower-level snapshot result without running the exporter.
+	b.run = func(ctx context.Context, opts operations.BackupOptions) (operations.BackupManifest, error) {
+		opts, err := a.backupCaptureOptions(ctx, opts)
+		if err != nil {
+			return operations.BackupManifest{}, err
+		}
+		return a.Instance.Backup(ctx, opts)
+	}
+	j, err := b.Start(BackupRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := waitBackup(t, b, string(j.ID))
+	status, err := operations.InspectBackupPackage(t.Context(), filepath.Join(b.root, string(j.ID)))
+	if err != nil || !status.SnapshotVerified || status.BackupID != got.BackupID || status.FinalState != "missing" {
+		t.Fatal(status, err)
+	}
+	if got.State != "failed" || got.Error != "backup_package_unavailable" || got.Package != nil {
+		t.Fatalf("snapshot without a recovery artifact: %+v", got)
 	}
 }
 
@@ -527,7 +552,7 @@ func TestOnlineBackupDrainsWholeBackgroundIterationBeforeApplicationMutex(t *tes
 	}()
 	<-started
 	capturing := make(chan struct{})
-	b.run = func(ctx context.Context, _ operations.BackupOptions) (operations.BackupManifest, error) {
+	b.run = func(ctx context.Context, opts operations.BackupOptions) (operations.BackupManifest, error) {
 		a.coreMu.Lock()
 		if err := a.Instance.Gate().RequireMaintenance(ctx); err != nil {
 			a.coreMu.Unlock()
@@ -535,7 +560,7 @@ func TestOnlineBackupDrainsWholeBackgroundIterationBeforeApplicationMutex(t *tes
 		}
 		a.coreMu.Unlock()
 		close(capturing)
-		return operations.BackupManifest{}, nil
+		return a.Backup(ctx, opts)
 	}
 	j, err := b.Start(BackupRequest{})
 	if err != nil {

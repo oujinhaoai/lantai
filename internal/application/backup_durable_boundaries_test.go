@@ -359,11 +359,18 @@ func TestBackupDurableJobBoundaryReplay(t *testing.T) {
 					t.Fatal("incomplete copying fixture was already advertised complete")
 				}
 			}
+			var installedSHA string
 			if point == "job.worker.completed" || point == "job.final.before_record" || point == "job.final.after_record" {
-				manifest, err := operations.VerifyBackup(t.Context(), filepath.Join(b.root, string(replay.ID)))
+				dir := filepath.Join(b.root, string(replay.ID))
+				manifest, err := operations.VerifyBackup(t.Context(), dir)
 				if err != nil || manifest.BackupID != evidence.BackupID {
 					t.Fatal("completed worker did not leave the original verified point", manifest.BackupID, err)
 				}
+				info, err := operations.VerifyRecoveryPackage(t.Context(), operations.RecoveryPackagePath(dir))
+				if err != nil || info.Manifest.BackupID != evidence.BackupID {
+					t.Fatal("completed worker did not leave a matching package", err)
+				}
+				installedSHA = info.SHA256
 			}
 			b.mu.Lock()
 			active := b.active
@@ -376,8 +383,13 @@ func TestBackupDurableJobBoundaryReplay(t *testing.T) {
 					t.Fatal(replay)
 				}
 			} else {
-				if replay.State != "interrupted" {
+				if replay.State != "interrupted" || replay.Package != nil {
 					t.Fatal(replay)
+				}
+				if installedSHA != "" {
+					if _, _, err := b.OpenPackage(t.Context(), replay.ID, installedSHA); !errors.Is(err, backupmgmt.ErrInvalid) {
+						t.Fatal("interrupted job allowed export", err)
+					}
 				}
 				if _, err = b.Trigger(BackupRequest{Resume: replay.ID}, "synthetic-resume-operation"); err != nil {
 					t.Fatal(err)
@@ -401,6 +413,9 @@ func TestBackupDurableJobBoundaryReplay(t *testing.T) {
 				if replay.State != "complete" {
 					t.Fatal(replay)
 				}
+			}
+			if replay.Package == nil || installedSHA != "" && replay.Package.SHA256 != installedSHA {
+				t.Fatal("missing or replaced package after restart", replay)
 			}
 			manifest, err := operations.VerifyBackup(t.Context(), filepath.Join(b.root, string(replay.ID)))
 			if err != nil {
@@ -512,12 +527,20 @@ func TestBackupDurableControlRecordWriteFailures(t *testing.T) {
 					t.Fatal(err)
 				}
 				got := waitBackup(t, b, string(job.ID))
-				if got.State != "failed" || got.Error != "journal_write_failed" {
+				if got.State != "failed" || got.Error != "journal_write_failed" || got.Package != nil {
 					t.Fatal(got)
 				}
 				if point == "job.final.before_record" {
-					if _, err := operations.VerifyBackup(t.Context(), filepath.Join(b.root, string(job.ID))); err != nil {
+					dir := filepath.Join(b.root, string(job.ID))
+					if _, err := operations.VerifyBackup(t.Context(), dir); err != nil {
 						t.Fatal("real completed archive was lost", err)
+					}
+					info, err := operations.VerifyRecoveryPackage(t.Context(), operations.RecoveryPackagePath(dir))
+					if err != nil || info.Manifest.BackupID != got.BackupID {
+						t.Fatal("verified package lost after journal failure", err)
+					}
+					if _, _, err = b.OpenPackage(t.Context(), job.ID, info.SHA256); !errors.Is(err, backupmgmt.ErrInvalid) {
+						t.Fatal("failed job allowed export", err)
 					}
 				}
 			}
@@ -619,7 +642,7 @@ func TestBackupControlScopeCoversDrainAndFencesAllExits(t *testing.T) {
 		}
 		held.Release()
 	})
-	t.Run("scope_closes_before_proof_drain_finishes", func(t *testing.T) {
+	checkExit := func(t *testing.T, fault string) {
 		a := openTestApp(t)
 		b := testBackupControl(t, a)
 		stopBackupScheduler(b)
@@ -666,12 +689,46 @@ func TestBackupControlScopeCoversDrainAndFencesAllExits(t *testing.T) {
 		if a.Ready() {
 			t.Fatal("ordinary writes reopened before proof drain completed")
 		}
+		// The worker has verified the installed package, but the final job
+		// record still waits for an in-flight maintenance proof.
+		path := operations.RecoveryPackagePath(filepath.Join(b.root, string(job.ID)))
+		wantState, wantError := "complete", ""
+		switch fault {
+		case "cancel":
+			cancelling, err := b.Cancel(job.ID)
+			if err != nil || cancelling.State != "cancelling" {
+				t.Fatal(cancelling, err)
+			}
+			wantState, wantError = "cancelled", "cancelled"
+		case "missing":
+			if err := os.Rename(path, path+".detached"); err != nil {
+				t.Fatal(err)
+			}
+			path += ".detached"
+			wantState, wantError = "failed", "backup_package_changed"
+		}
 		unblock()
 		got := waitBackup(t, b, string(job.ID))
-		if got.State != "complete" || !a.Ready() {
+		if got.State != wantState || got.Error != wantError || (got.Package != nil) != (fault == "") || !a.Ready() {
 			t.Fatal(got)
 		}
-	})
+		if fault != "" {
+			info, err := operations.VerifyRecoveryPackage(t.Context(), path)
+			if err != nil || info.Manifest.BackupID != got.BackupID {
+				t.Fatal("unaccepted package changed or lost", err)
+			}
+			view, err := b.Overview()
+			if err != nil || view.LastSuccess != nil {
+				t.Fatal("unaccepted job advertised as successful", err)
+			}
+			if _, _, err := b.OpenPackage(t.Context(), job.ID, info.SHA256); !errors.Is(err, backupmgmt.ErrInvalid) {
+				t.Fatal("unaccepted job allowed export", err)
+			}
+		}
+	}
+	t.Run("scope_closes_before_proof_drain_finishes", func(t *testing.T) { checkExit(t, "") })
+	t.Run("cancel_during_proof_drain", func(t *testing.T) { checkExit(t, "cancel") })
+	t.Run("package_lost_during_proof_drain", func(t *testing.T) { checkExit(t, "missing") })
 }
 
 func TestBackupScopedCancelCannotCrossIntoResumedAttempt(t *testing.T) {

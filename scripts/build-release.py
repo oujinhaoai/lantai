@@ -121,7 +121,7 @@ def main():
     parser.add_argument("--upgrade-from-dir", type=Path, required=True,
                         help="verified original release artifact directory; never a runtime data directory")
     parser.add_argument("--upgrade-from-commit", required=True,
-                        help="exact original release SHA for the direct upgrade smoke")
+                        help="exact original release SHA for the schema-checked upgrade smoke")
     parser.add_argument("--baseline-scope", choices=("full", SCOPE), default="full")
     args = parser.parse_args()
     if not re.fullmatch(r"[0-9a-f]{40}", args.commit):
@@ -328,12 +328,12 @@ def main():
                 or delivery_result.get("baseline_commit") != args.upgrade_from_commit
                 or delivery_result.get("core_image_id") != core["Id"]
                 or delivery_result.get("caddy_image_id") != caddy["Id"]
-                or not all(delivery_result.get(x) for x in
+                or not all(delivery_result.get(x) is True for x in
                            ("fresh_install_passed", "original_identity_preserved",
                             "original_totp_login_passed", "static_archive_served", "volumes_preserved",
                             "backup_smoke_passed", "backup_preparation_passed", "bind_no_create_passed"))
                 or not upgrade_evidence_passed(delivery_result)):
-            raise RuntimeError("actual delivery image/static/direct-upgrade smoke did not pass")
+            raise RuntimeError("actual delivery image, static files and upgrade or recovery evidence did not pass")
         (deliver / "delivery-image-smoke.txt").write_text(delivery_output + "\n")
         if (command(["git", "rev-parse", "HEAD"], cwd=source) != args.commit
                 or command(["git", "status", "--porcelain", "--untracked-files=all"], cwd=source)

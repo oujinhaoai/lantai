@@ -27,6 +27,13 @@ func (h *Handler) routes(m *http.ServeMux) {
 	h.identityRoutes(m)
 	h.backupRoutes(m)
 	h.executionRoutes(m)
+	if h.deps.Tasks != nil && h.deps.Execution != nil {
+		h.route(m, "GET /api/v1/runner/queue", false, runnerPage(false, h.runnerQueue))
+		h.route(m, "GET /api/v1/runner/status", false, runnerPage(true, h.runnerStatus))
+	}
+	if devices, ok := h.deps.Operations.(DeviceAPI); ok {
+		h.route(m, "GET /api/v1/runner/nodes", false, runnerPage(false, runnerNodes(devices)))
+	}
 	h.collaborationRoutes(m)
 	h.extensionRoutes(m)
 	h.managementRoutes(m)
@@ -79,11 +86,14 @@ func (h *Handler) meta(w http.ResponseWriter, r *http.Request, _ authz.Context) 
 	if h.deps.Execution != nil {
 		capabilities = append(capabilities, "manual_cli_execution")
 	}
+	if h.deps.Tasks != nil && h.deps.Execution != nil {
+		capabilities = append(capabilities, "runner_read")
+	}
 	if h.deps.Jobs != nil {
 		capabilities = append(capabilities, "official_check_jobs")
 	}
 	if _, ok := h.deps.Operations.(DeviceAPI); ok {
-		capabilities = append(capabilities, "first_party_device_jobs")
+		capabilities = append(capabilities, "first_party_device_jobs", "runner_nodes")
 	}
 	if _, ok := h.deps.Operations.(interface {
 		CheckManagementBatch(context.Context, authz.Context, ids.ID, ids.ID) (json.RawMessage, error)

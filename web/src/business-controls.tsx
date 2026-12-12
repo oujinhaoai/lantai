@@ -503,7 +503,15 @@ export function BusinessControls({
   return (
     <div className="system-stack">
       <section className="panel system-section">
-        <h2>协作待办与可见对象</h2>
+        <div className="section-head">
+          <h2>协作待办与可见对象</h2>
+          <a
+            className="secondary"
+            href={`#/projects/${encodeURIComponent(project.key)}?view=runner`}
+          >
+            Runner 只读视图
+          </a>
+        </div>
         <p>
           这是当前领域状态，不把导入标签或历史“已通过”转换为人审、发布或回收事实。
         </p>

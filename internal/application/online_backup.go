@@ -395,6 +395,8 @@ func (b *BackupControl) execute(ctx context.Context, j BackupJob, req BackupRequ
 	var err error
 	var m operations.BackupManifest
 	var maintenance *operations.Maintenance
+	var verified os.FileInfo
+	target := filepath.Join(b.root, string(j.ID))
 	failureCode := "backup_failed"
 	// Finalization owns the exit fence for every path, including panic and
 	// a drain that never acquired maintenance. It runs only after work exits.
@@ -415,17 +417,33 @@ func (b *BackupControl) execute(ctx context.Context, j BackupJob, req BackupRequ
 		b.mu.Unlock()
 		releaseProof := b.app.Identity.DrainBackupControl()
 		defer releaseProof()
+		// The proof drain can block after the full readback. Check that its
+		// verified file is still installed, without holding the control mutex
+		// over external storage or hashing the whole package a second time.
+		if err == nil && ctx.Err() == nil {
+			current, e := os.Lstat(operations.RecoveryPackagePath(target))
+			if e != nil || !os.SameFile(verified, current) || current.Size() != verified.Size() ||
+				!current.ModTime().Equal(verified.ModTime()) || current.Mode() != verified.Mode() ||
+				!backupPrivateOwner(current) || !backupSingleLink(current) {
+				failureCode = "backup_package_changed"
+				err = errors.New(failureCode)
+			}
+		}
 		if maintenance != nil {
 			maintenance.End()
 		}
 		b.mu.Lock()
 		defer b.mu.Unlock()
-		if err != nil && ctx.Err() != nil {
+		// A cancellation accepted before the terminal record wins even if
+		// the worker already returned a verified package.
+		if ctx.Err() != nil {
 			err = ctx.Err()
 		}
 		switch {
 		case err == nil:
 			j.State = "complete"
+			p := m.RecoveryPackage
+			j.Package = &backupmgmt.Package{ID: p.Manifest.PackageID, Format: p.Manifest.Contract, SHA256: p.SHA256, Size: p.Size, Sensitive: true}
 		case errors.Is(err, context.Canceled):
 			j.State, j.Error = "cancelled", "cancelled"
 		case errors.Is(err, context.DeadlineExceeded):
@@ -436,14 +454,10 @@ func (b *BackupControl) execute(ctx context.Context, j BackupJob, req BackupRequ
 		if m.BackupID != "" && j.BackupID == "" {
 			j.BackupID = m.BackupID
 		}
-		if err == nil && m.RecoveryPackage != nil {
-			p := m.RecoveryPackage
-			j.Package = &backupmgmt.Package{ID: p.Manifest.PackageID, Format: p.Manifest.Contract, SHA256: p.SHA256, Size: p.Size, Sensitive: true}
-		}
 		j.UpdatedAt = b.now()
 		b.reachTestBoundary("job.final.before_record", j)
 		if e := b.save(j); e != nil {
-			j.State, j.Error = "failed", "journal_write_failed"
+			j.State, j.Error, j.Package = "failed", "journal_write_failed", nil
 			b.managementErr = e
 		} else {
 			b.reachTestBoundary("job.final.after_record", j)
@@ -488,7 +502,6 @@ func (b *BackupControl) execute(ctx context.Context, j BackupJob, req BackupRequ
 		failureCode = availabilityCode(err)
 		return
 	}
-	target := filepath.Join(b.root, string(j.ID))
 	if st, e := os.Lstat(target); e == nil {
 		resolved, e := filepath.EvalSymlinks(target)
 		if e != nil || !st.IsDir() || resolved != target {
@@ -549,11 +562,14 @@ func (b *BackupControl) execute(ctx context.Context, j BackupJob, req BackupRequ
 		// Confirm the installed artifact, not only the earlier temporary file,
 		// before the durable job can advertise success. Resume follows the same
 		// checks and must not bless an old unsafe package.
-		if p := m.RecoveryPackage; p != nil {
+		if p := m.RecoveryPackage; p == nil {
+			err = &operations.RecoveryPackageAccessError{Reason: "backup_package_unavailable"}
+		} else {
 			var f *os.File
 			var actual operations.RecoveryPackageInfo
 			f, actual, err = operations.OpenExportRecoveryPackage(c, operations.RecoveryPackagePath(target))
 			if err == nil {
+				verified, err = f.Stat()
 				_ = f.Close()
 				if actual.SHA256 != p.SHA256 || actual.Size != p.Size || actual.Manifest.PackageID != p.Manifest.PackageID || actual.Manifest.BackupID != m.BackupID {
 					err = &operations.RecoveryPackageAccessError{Reason: "backup_package_identity"}

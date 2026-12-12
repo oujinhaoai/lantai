@@ -138,6 +138,17 @@ def run_migration_recovery(d,source,new,old,web,deployment,old_web,old_deploy,ne
         config.get('secrets',{}).get('dir')=='secrets' and not any(
             v['target']=='/var/lib/lantai/config.yaml' for v in resolved['services']['core']['volumes']))
     d.run(restored.compose+['up','-d']);restored.wait('/api/v1/meta',200);restored.ready();restored.tls_negative()
+    verify_restored_service(d,source,restored,old_cli,old,key_volume)
+    d.RESULT.update(migration_upgrade_passed=True,independent_restore_passed=True,
+        direct_upgrade_passed=False,rollback_passed=False,original_identity_preserved=True,
+        original_totp_login_passed=True,static_archive_served=True,volumes_preserved=True,
+        backup_smoke_passed=True,bind_no_create_passed=no_create_verified,
+        same_volume_old_image_rollback_supported=False,
+        upgrade_mode='runtime14-to15-offline-migration',
+        recovery_scope='synthetic independent volumes with fresh credentials and explicit review; not NAS acceptance')
+
+
+def verify_restored_service(d, source, restored, old_cli, old, key_volume):
     d.check('source session is invalid after restored epoch',restored.request('/api/v1/whoami',credential=source.token)[0]==401)
     status,body,_=restored.request('/api/v1/sessions/login',{'name':restored.name,'password':restored.password,'code':restored.totp(),'channel':'cli','scopes':['admin','read','ingest','organize','self'],'ttl_seconds':900})
     d.check('restored original administrator uses fresh factor',status==201)
@@ -146,10 +157,3 @@ def run_migration_recovery(d,source,new,old,web,deployment,old_web,old_deploy,ne
     restored.who=source.who;restored.meta=source.meta;restored.receipt=source.receipt;restored.content=source.content
     restored.retained(old_cli,old);restored.stop();d.run(restored.compose+['up','-d']);restored.retained(old_cli,old);restored.ready()
     d.check('recovery target volumes differ from migrated source',restored.mounts()['/var/lib/lantai']['source']!=source.mounts()['/var/lib/lantai']['source'] and restored.mounts()['/var/lib/lantai-secrets']['source']!=key_volume)
-    d.RESULT.update(migration_upgrade_passed=True,independent_restore_passed=True,
-        direct_upgrade_passed=False,rollback_passed=False,original_identity_preserved=True,
-        original_totp_login_passed=True,static_archive_served=True,volumes_preserved=True,
-        backup_smoke_passed=True,bind_no_create_passed=no_create_verified,
-        same_volume_old_image_rollback_supported=False,
-        upgrade_mode='runtime14-to15-offline-migration',
-        recovery_scope='synthetic independent volumes with fresh credentials and explicit review; not NAS acceptance')

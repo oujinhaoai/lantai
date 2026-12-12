@@ -313,10 +313,19 @@ class BuildGuards(unittest.TestCase):
         for name in ("backup_smoke_passed", "backup_preparation_passed", "bind_no_create_passed", "rollback_passed"):
             with self.subTest(name=name):
                 self.delivery_override = {name: False}
-                with self.assertRaisesRegex(RuntimeError, "direct-upgrade smoke did not pass"):
+                with self.assertRaisesRegex(RuntimeError, "upgrade or recovery evidence did not pass"):
                     self.run_simulated_build()
                 self.assertFalse((self.out / "deliverables/manifest.json").exists())
                 shutil.rmtree(self.out)
+
+    def test_index_migration_flags_alone_cannot_qualify_a_release(self):
+        self.image_revision = SHA
+        self.delivery_override = dict(upgrade_mode="index2-to3-offline-migration", migration_upgrade_passed=True,
+                                      independent_restore_passed=True, direct_upgrade_passed=False,
+                                      rollback_passed=False, same_volume_old_image_rollback_supported=False)
+        with self.assertRaisesRegex(RuntimeError, "upgrade or recovery evidence did not pass"):
+            self.run_simulated_build()
+        self.assertFalse((self.out / "deliverables/manifest.json").exists())
 
     def test_missing_help_or_wrong_delivery_evidence_prevents_manifest(self):
         self.image_revision = SHA
@@ -327,7 +336,7 @@ class BuildGuards(unittest.TestCase):
         shutil.rmtree(self.out)
         self.missing_static = False
         self.delivery_override = {"baseline_commit": "d" * 40}
-        with self.assertRaisesRegex(RuntimeError, "direct-upgrade smoke did not pass"):
+        with self.assertRaisesRegex(RuntimeError, "upgrade or recovery evidence did not pass"):
             self.run_simulated_build()
         self.assertFalse((self.out / "deliverables/manifest.json").exists())
 

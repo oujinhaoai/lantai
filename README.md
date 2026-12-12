@@ -44,6 +44,8 @@ CLI/MCP 会明确提示“文件已提交、初始著录待完成”的部分成
 
 显式 `search candidates` / MCP `resource_candidates` 提供单项目中文多词、精确标签和本机 n-gram 相似候选。可重建的 1–2 字倒排使候选不再限于旧 512 个身份；当前权限、来源限制、删除状态及匹配结果仍按权威事实复核。返回投影覆盖标志、方法、分数与固定版本引用，不读取原素材正文，也不接入语义或跨模态模型。见[候选检索](docs/contracts/query.md#单项目候选检索)。
 
+仅 `index` 从 2 升到 3 时，先核验升级前完整备份，再停机显式执行 `migrate`。首次启动在 HTTP 监听前重建倒排。回退须用旧程序向独立空目录恢复升级前的完整包。见[升级与独立恢复验证](docs/release-artifacts.md#index-23)。
+
 `lantai asset` 提供素材画像适配、授权分页后的精确标签交集查找、固定版本工作集，以及显式清单的 `import plan/apply/verify`。计划只读并列出未选资料；apply 复用原上传/提交状态，verify 在独立目录逐文件比对。`references plan/copy/rollback` 为明确选中的笔记生成可审阅改链和独立回退副本，保留声明的切换后固定版本清单。角色、来源和业务状态是普通著录，历史“已通过”不会转成核心审定或发布事实。追加版本保留各自画像快照，当前著录另走条件更新。见[素材管理操作](docs/contracts/asset-workflows.md)、[画像与组合查找](docs/contracts/asset-profile.md)和[固定工作集](docs/contracts/workset.md)。这些客户端能力不自动执行工程、迁移真实目录或替代整馆灾备；真实迁移仍需目标环境与恢复验收。
 
 T09 的 M2 已实现一次性文件协议宿主（私有目录、环境白名单、入口核验副本、期限与输出限额、进程组/作业对象回收、临时目录清理失败时拒绝结果，如实发布不具备的隔离能力）、外部包静态导入与台账审定引用、HumanGrant 启停与配置 revision、启用前受限探测、项目白名单、排空/撤权、§11.2 熔断，外部检查器可在固定 Flow 中产出证据；`lantai plugin`/`lantai ext` 与 MCP 投影提供显式本机命令，[`sdk/go/extension`](sdk/go/extension/) 是最小插件 SDK。T08 的到期提醒/清除与可恢复 GC 调度器按作业登记执行、中断续跑，默认关闭。详见[扩展包治理](docs/contracts/extension-governance.md)与[生命周期调度](docs/contracts/lifecycle-scheduler.md)。
@@ -103,7 +105,9 @@ CLI/MCP 已提供私人固定工作集记录的列举、保存/重开、原状�
 
 管理员可用本机 `backup-package-status` 只读核验完成快照、最终完整包和保留临时包，原失败任务续传可安全重用唯一精确匹配且已验证的完整临时包；详细脱敏阶段错误、容量检查和无替换发布见[恢复包](docs/recovery-package.md#已完成快照但完整包未发布诊断和同点续传)。
 
-`runner queue/status/nodes` 为当前授权范围内的手动任务候选、原私有 Runner 与服务端独立对账、设备登记观察；不自动派发或探测节点，预算及人工审批规则不变。`asset workset audit` 复验固定工作集本机实际字节及依赖，`asset import audit` 复验原计划并按声明项目估算重复字节；不授予远程权限、不自动合并/删除。后续跨机、多模态与短剧[分阶段设计](docs/design/production-next-slices.md)尚未实施。
+`runner queue/status/nodes` 为当前授权范围内的手动任务候选、原私有 Runner 与服务端独立对账、设备登记观察。项目详情和协作页的 [Runner 只读视图](docs/contracts/production-runner.md#项目内的-runner-只读视图)分别展示任务、服务端运行记录、本人可见的交付回执和节点登记。预览不会入队、派发或探测节点，预算及人工审批规则不变。
+
+`asset workset audit` 复验固定工作集本机实际字节及依赖，`asset import audit` 复验原计划并按声明项目估算重复字节；不授予远程权限、不自动合并/删除。后续跨机、多模态与短剧[分阶段设计](docs/design/production-next-slices.md)尚未实施。
 
 现行完整备份格式和独立恢复不变；管理员本机 `backup-evaluate` 只读核验两份同实例/代次完整包或兼容快照，估算相同不可变 CAS 字节；`backup-store import/export` 在本机 macOS/Linux 专用私有目录中离线导入已经完成的包，复用已核验 CAS 原件并逐点导出字节完全相同的独立完整包。另有显式构建标签的[在线增量合成验证](docs/design/incremental-backup-evaluation.md#在线增量合成首切片)，测试二进制可显式启用 stdin 手动验证，不接入现有管理 API、界面、在线命令或计划，不引入 GC 或新恢复格式。
 

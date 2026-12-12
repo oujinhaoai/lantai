@@ -1664,6 +1664,201 @@ func (e RecoveryPackageSensitive) Valid() bool {
 	}
 }
 
+// Defines values for RunnerNodesItemsRegistrationState.
+const (
+	RunnerNodesItemsRegistrationStateActive  RunnerNodesItemsRegistrationState = "active"
+	RunnerNodesItemsRegistrationStateExpired RunnerNodesItemsRegistrationState = "expired"
+	RunnerNodesItemsRegistrationStatePending RunnerNodesItemsRegistrationState = "pending"
+	RunnerNodesItemsRegistrationStateRevoked RunnerNodesItemsRegistrationState = "revoked"
+)
+
+// Valid indicates whether the value is a known member of the RunnerNodesItemsRegistrationState enum.
+func (e RunnerNodesItemsRegistrationState) Valid() bool {
+	switch e {
+	case RunnerNodesItemsRegistrationStateActive:
+		return true
+	case RunnerNodesItemsRegistrationStateExpired:
+		return true
+	case RunnerNodesItemsRegistrationStatePending:
+		return true
+	case RunnerNodesItemsRegistrationStateRevoked:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RunnerNodesLiveProbe.
+const (
+	RunnerNodesLiveProbeFalse RunnerNodesLiveProbe = false
+)
+
+// Valid indicates whether the value is a known member of the RunnerNodesLiveProbe enum.
+func (e RunnerNodesLiveProbe) Valid() bool {
+	switch e {
+	case RunnerNodesLiveProbeFalse:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RunnerNodesSchema.
+const (
+	RunnerNodesSchemaLantaiClientRunnerNodesv1 RunnerNodesSchema = "lantai.client-runner-nodes/v1"
+)
+
+// Valid indicates whether the value is a known member of the RunnerNodesSchema enum.
+func (e RunnerNodesSchema) Valid() bool {
+	switch e {
+	case RunnerNodesSchemaLantaiClientRunnerNodesv1:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RunnerQueueReadOnly.
+const (
+	RunnerQueueReadOnlyTrue RunnerQueueReadOnly = true
+)
+
+// Valid indicates whether the value is a known member of the RunnerQueueReadOnly enum.
+func (e RunnerQueueReadOnly) Valid() bool {
+	switch e {
+	case RunnerQueueReadOnlyTrue:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RunnerQueueSchema.
+const (
+	RunnerQueueSchemaLantaiClientRunnerQueuev1 RunnerQueueSchema = "lantai.client-runner-queue/v1"
+)
+
+// Valid indicates whether the value is a known member of the RunnerQueueSchema enum.
+func (e RunnerQueueSchema) Valid() bool {
+	switch e {
+	case RunnerQueueSchemaLantaiClientRunnerQueuev1:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RunnerStatusReceiptStatus.
+const (
+	RunnerStatusReceiptStatusMatched    RunnerStatusReceiptStatus = "matched"
+	RunnerStatusReceiptStatusStale      RunnerStatusReceiptStatus = "stale"
+	RunnerStatusReceiptStatusUnobserved RunnerStatusReceiptStatus = "unobserved"
+)
+
+// Valid indicates whether the value is a known member of the RunnerStatusReceiptStatus enum.
+func (e RunnerStatusReceiptStatus) Valid() bool {
+	switch e {
+	case RunnerStatusReceiptStatusMatched:
+		return true
+	case RunnerStatusReceiptStatusStale:
+		return true
+	case RunnerStatusReceiptStatusUnobserved:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RunnerTaskPriority.
+const (
+	RunnerTaskPriorityP0 RunnerTaskPriority = "P0"
+	RunnerTaskPriorityP1 RunnerTaskPriority = "P1"
+	RunnerTaskPriorityP2 RunnerTaskPriority = "P2"
+	RunnerTaskPriorityP3 RunnerTaskPriority = "P3"
+)
+
+// Valid indicates whether the value is a known member of the RunnerTaskPriority enum.
+func (e RunnerTaskPriority) Valid() bool {
+	switch e {
+	case RunnerTaskPriorityP0:
+		return true
+	case RunnerTaskPriorityP1:
+		return true
+	case RunnerTaskPriorityP2:
+		return true
+	case RunnerTaskPriorityP3:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RunnerTaskSelection.
+const (
+	RunnerTaskSelectionAwaitHumanReview                   RunnerTaskSelection = "await_human_review"
+	RunnerTaskSelectionInspectOriginalRunnerOrManualState RunnerTaskSelection = "inspect_original_runner_or_manual_state"
+	RunnerTaskSelectionManualSelectionCandidate           RunnerTaskSelection = "manual_selection_candidate"
+	RunnerTaskSelectionNotOpen                            RunnerTaskSelection = "not_open"
+	RunnerTaskSelectionOutsideTextRunnerScope             RunnerTaskSelection = "outside_text_runner_scope"
+	RunnerTaskSelectionReconciliationOrCancelReview       RunnerTaskSelection = "reconciliation_or_cancel_review"
+	RunnerTaskSelectionTerminal                           RunnerTaskSelection = "terminal"
+)
+
+// Valid indicates whether the value is a known member of the RunnerTaskSelection enum.
+func (e RunnerTaskSelection) Valid() bool {
+	switch e {
+	case RunnerTaskSelectionAwaitHumanReview:
+		return true
+	case RunnerTaskSelectionInspectOriginalRunnerOrManualState:
+		return true
+	case RunnerTaskSelectionManualSelectionCandidate:
+		return true
+	case RunnerTaskSelectionNotOpen:
+		return true
+	case RunnerTaskSelectionOutsideTextRunnerScope:
+		return true
+	case RunnerTaskSelectionReconciliationOrCancelReview:
+		return true
+	case RunnerTaskSelectionTerminal:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RunnerTaskType.
+const (
+	RunnerTaskTypeCurate   RunnerTaskType = "curate"
+	RunnerTaskTypeIngest   RunnerTaskType = "ingest"
+	RunnerTaskTypeMaintain RunnerTaskType = "maintain"
+	RunnerTaskTypeProduce  RunnerTaskType = "produce"
+	RunnerTaskTypeQa       RunnerTaskType = "qa"
+	RunnerTaskTypeQuestion RunnerTaskType = "question"
+	RunnerTaskTypeReview   RunnerTaskType = "review"
+)
+
+// Valid indicates whether the value is a known member of the RunnerTaskType enum.
+func (e RunnerTaskType) Valid() bool {
+	switch e {
+	case RunnerTaskTypeCurate:
+		return true
+	case RunnerTaskTypeIngest:
+		return true
+	case RunnerTaskTypeMaintain:
+		return true
+	case RunnerTaskTypeProduce:
+		return true
+	case RunnerTaskTypeQa:
+		return true
+	case RunnerTaskTypeQuestion:
+		return true
+	case RunnerTaskTypeReview:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SensitiveRequestAction.
 const (
 	SensitiveRequestActionIdentityBackupExport      SensitiveRequestAction = "identity.backup_export"
@@ -6494,6 +6689,142 @@ type RightsEvidenceRequest struct {
 	Supersedes *Ulid `json:"supersedes,omitempty"`
 }
 
+// RunnerNodes defines model for RunnerNodes.
+type RunnerNodes struct {
+	Items []struct {
+		Alias string `json:"alias"`
+
+		// DeviceId 服务端生成的 ULID，只接受 26 位大写 Crockford Base32 规范形式。
+		DeviceId Ulid `json:"device_id"`
+
+		// ExpiresAt UTC 毫秒精度的 RFC 3339 时间，固定以 Z 结尾、3 位小数。
+		ExpiresAt Timestamp `json:"expires_at"`
+
+		// LastSeenAt UTC 毫秒精度的 RFC 3339 时间，固定以 Z 结尾、3 位小数。
+		LastSeenAt        Timestamp                         `json:"last_seen_at"`
+		RegistrationState RunnerNodesItemsRegistrationState `json:"registration_state"`
+
+		// Revision 服务端递增的修订号，从 1 开始；业务顺序以它为准，不以 ULID 时间推断。
+		Revision Revision `json:"revision"`
+	} `json:"items"`
+	LiveProbe RunnerNodesLiveProbe `json:"live_probe"`
+
+	// NextCursor 服务端生成的 ULID，只接受 26 位大写 Crockford Base32 规范形式。
+	NextCursor *Ulid `json:"next_cursor,omitempty"`
+
+	// ProjectId 服务端生成的 ULID，只接受 26 位大写 Crockford Base32 规范形式。
+	ProjectId Ulid              `json:"project_id"`
+	Schema    RunnerNodesSchema `json:"schema"`
+}
+
+// RunnerNodesItemsRegistrationState defines model for RunnerNodes.Items.RegistrationState.
+type RunnerNodesItemsRegistrationState string
+
+// RunnerNodesLiveProbe defines model for RunnerNodes.LiveProbe.
+type RunnerNodesLiveProbe bool
+
+// RunnerNodesSchema defines model for RunnerNodes.Schema.
+type RunnerNodesSchema string
+
+// RunnerQueue defines model for RunnerQueue.
+type RunnerQueue struct {
+	Complete bool         `json:"complete"`
+	Items    []RunnerTask `json:"items"`
+
+	// NextCursor 服务端生成的 ULID，只接受 26 位大写 Crockford Base32 规范形式。
+	NextCursor *Ulid `json:"next_cursor,omitempty"`
+
+	// ProjectId 服务端生成的 ULID，只接受 26 位大写 Crockford Base32 规范形式。
+	ProjectId Ulid                `json:"project_id"`
+	ReadOnly  RunnerQueueReadOnly `json:"read_only"`
+	Schema    RunnerQueueSchema   `json:"schema"`
+}
+
+// RunnerQueueReadOnly defines model for RunnerQueue.ReadOnly.
+type RunnerQueueReadOnly bool
+
+// RunnerQueueSchema defines model for RunnerQueue.Schema.
+type RunnerQueueSchema string
+
+// RunnerRun defines model for RunnerRun.
+type RunnerRun struct {
+	// AttemptId 服务端生成的 ULID，只接受 26 位大写 Crockford Base32 规范形式。
+	AttemptId    *Ulid                                  `json:"attempt_id,omitempty"`
+	BudgetLimits LantaiAgentExecutionDefsV1BudgetLimits `json:"budget_limits"`
+	Checkpoints  int                                    `json:"checkpoints"`
+	HumanInputs  int                                    `json:"human_inputs"`
+
+	// ResultDigest 带算法前缀的摘要，用于 *_digest 与 request_hash 字段。
+	ResultDigest *Digest `json:"result_digest,omitempty"`
+
+	// Revision 服务端递增的修订号，从 1 开始；业务顺序以它为准，不以 ULID 时间推断。
+	Revision Revision `json:"revision"`
+
+	// RunId 服务端生成的 ULID，只接受 26 位大写 Crockford Base32 规范形式。
+	RunId Ulid `json:"run_id"`
+
+	// RunState TaskRun 状态。execution_succeeded 只表示候选与结果已完整交回，不等于任务完成、审定通过或已发布。
+	RunState             CommonV1ExecutionTaskRunState         `json:"run_state"`
+	ServerUsage          LantaiAgentExecutionDefsV1BudgetUsage `json:"server_usage"`
+	TaskRound            int                                   `json:"task_round"`
+	TerminationConfirmed bool                                  `json:"termination_confirmed"`
+	UnresolvedEffects    int                                   `json:"unresolved_effects"`
+}
+
+// RunnerStatus defines model for RunnerStatus.
+type RunnerStatus struct {
+	Complete bool        `json:"complete"`
+	Items    []RunnerRun `json:"items"`
+
+	// NextCursor 服务端生成的 ULID，只接受 26 位大写 Crockford Base32 规范形式。
+	NextCursor *Ulid `json:"next_cursor,omitempty"`
+
+	// ProjectId 服务端生成的 ULID，只接受 26 位大写 Crockford Base32 规范形式。
+	ProjectId Ulid `json:"project_id"`
+
+	// ReceiptStatus matched 仅表示本人交付回执与当前轮次和修订相符。过期或绑定变化为 stale，缺失或不可见为 unobserved。
+	ReceiptStatus RunnerStatusReceiptStatus `json:"receipt_status"`
+
+	// SubmitOperationId 服务端生成的 ULID，只接受 26 位大写 Crockford Base32 规范形式。
+	SubmitOperationId *Ulid      `json:"submit_operation_id,omitempty"`
+	Task              RunnerTask `json:"task"`
+	TaskRound         int        `json:"task_round"`
+}
+
+// RunnerStatusReceiptStatus matched 仅表示本人交付回执与当前轮次和修订相符。过期或绑定变化为 stale，缺失或不可见为 unobserved。
+type RunnerStatusReceiptStatus string
+
+// RunnerTask defines model for RunnerTask.
+type RunnerTask struct {
+	// AttemptId 服务端生成的 ULID，只接受 26 位大写 Crockford Base32 规范形式。
+	AttemptId    *Ulid                          `json:"attempt_id,omitempty"`
+	AttemptState *LantaiTasksDefsV1AttemptState `json:"attempt_state,omitempty"`
+
+	// ExpiresAt UTC 毫秒精度的 RFC 3339 时间，固定以 Z 结尾、3 位小数。
+	ExpiresAt *Timestamp         `json:"expires_at,omitempty"`
+	Priority  RunnerTaskPriority `json:"priority"`
+
+	// Revision 服务端递增的修订号，从 1 开始；业务顺序以它为准，不以 ULID 时间推断。
+	Revision  Revision                   `json:"revision"`
+	SeatState LantaiTasksDefsV1SeatState `json:"seat_state"`
+	Selection RunnerTaskSelection        `json:"selection"`
+	State     LantaiTasksDefsV1TaskState `json:"state"`
+
+	// TaskId 服务端生成的 ULID，只接受 26 位大写 Crockford Base32 规范形式。
+	TaskId            Ulid           `json:"task_id"`
+	Type              RunnerTaskType `json:"type"`
+	UnresolvedEffects int            `json:"unresolved_effects"`
+}
+
+// RunnerTaskPriority defines model for RunnerTask.Priority.
+type RunnerTaskPriority string
+
+// RunnerTaskSelection defines model for RunnerTask.Selection.
+type RunnerTaskSelection string
+
+// RunnerTaskType defines model for RunnerTask.Type.
+type RunnerTaskType string
+
 // SensitiveRequest Closed identity command JSON matches the selected core action. Backup actions accept BackupApproval only in challenges; submit the verified grant through the backup route, never identity/commands. Challenge can reuse operation_id; execute requires grant_id and forbids operation_id. No generic action dispatch.
 type SensitiveRequest struct {
 	Action  SensitiveRequestAction `json:"action"`
@@ -6878,6 +7209,15 @@ type OperationID = Ulid
 
 // RequestID defines model for RequestID.
 type RequestID = string
+
+// RunnerAfter 服务端生成的 ULID，只接受 26 位大写 Crockford Base32 规范形式。
+type RunnerAfter = Ulid
+
+// RunnerLimit defines model for RunnerLimit.
+type RunnerLimit = int
+
+// RunnerProject 服务端生成的 ULID，只接受 26 位大写 Crockford Base32 规范形式。
+type RunnerProject = Ulid
 
 // Accepted HTTP 202 响应体：操作已持久接受但仍在进行中。
 type Accepted = OperationStatusAccepted
@@ -7620,6 +7960,34 @@ type AppendRightsEvidenceParams struct {
 	// IdempotencyKey 幂等键，作用域为 (身份, 项目, 命令类型)。同键同摘要返回原结果或进行中的
 	// 202；同键不同摘要 409 IDEMPOTENCY_CONFLICT。新的业务意图必须使用新键。
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// GetRunnerNodesParams defines parameters for GetRunnerNodes.
+type GetRunnerNodesParams struct {
+	ProjectId RunnerProject `form:"project_id" json:"project_id"`
+
+	// After 同一范围上一页的 next_cursor。任务和运行满页时继续读取，末页可能为空。
+	After *RunnerAfter `form:"after,omitempty" json:"after,omitempty"`
+	Limit *RunnerLimit `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// GetRunnerQueueParams defines parameters for GetRunnerQueue.
+type GetRunnerQueueParams struct {
+	ProjectId RunnerProject `form:"project_id" json:"project_id"`
+
+	// After 同一范围上一页的 next_cursor。任务和运行满页时继续读取，末页可能为空。
+	After *RunnerAfter `form:"after,omitempty" json:"after,omitempty"`
+	Limit *RunnerLimit `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// GetRunnerStatusParams defines parameters for GetRunnerStatus.
+type GetRunnerStatusParams struct {
+	ProjectId RunnerProject `form:"project_id" json:"project_id"`
+	TaskId    Ulid          `form:"task_id" json:"task_id"`
+
+	// After 同一范围上一页的 next_cursor。任务和运行满页时继续读取，末页可能为空。
+	After *RunnerAfter `form:"after,omitempty" json:"after,omitempty"`
+	Limit *RunnerLimit `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
 // SearchCandidatesParams defines parameters for SearchCandidates.

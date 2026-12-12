@@ -3,7 +3,10 @@ package tasks
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"slices"
 
+	"github.com/oujinhaoai/lantai/internal/commands"
 	"github.com/oujinhaoai/lantai/internal/contract/authz"
 	"github.com/oujinhaoai/lantai/internal/contract/errcode"
 	"github.com/oujinhaoai/lantai/internal/contract/ids"
@@ -86,16 +89,57 @@ func (s *Service) List(ctx context.Context, who authz.Context, project, after id
 
 // Operation 按 operation_id 读取本模块回执（恢复与对账）。
 func (s *Service) Operation(ctx context.Context, who authz.Context, op ids.ID) (Result, error) {
-	r, err := s.store.ReceiptByOperation(ctx, s.d.DB, op)
+	r, err := s.ownedReceipt(ctx, who, op)
 	if err != nil {
-		return Result{}, errcode.New(errcode.NotFound, "")
-	}
-	if r.OwnerModule != Module || r.Key.ActorID != who.PrincipalID {
 		return Result{}, errcode.New(errcode.NotFound, "")
 	}
 	var out Result
 	err = json.Unmarshal(r.ResponseSummary, &out)
 	return out, err
+}
+
+func (s *Service) ownedReceipt(ctx context.Context, who authz.Context, op ids.ID) (*commands.Receipt, error) {
+	r, err := s.store.ReceiptByOperation(ctx, s.d.DB, op)
+	if err != nil {
+		return nil, err
+	}
+	if r.OwnerModule != Module || r.Key.ActorID != who.PrincipalID {
+		return nil, commands.ErrNotFound
+	}
+	return r, nil
+}
+
+// SubmissionStatus 仅核对已授权任务视图中本人的交付回执。后续修订、返工或
+// 响应过期都不再证明当前交付，不回放命令正文或历史权限。
+func (s *Service) SubmissionStatus(ctx context.Context, who authz.Context, v View) (string, error) {
+	if err := s.authorize(ctx, who, "tasks.read", v.Task.ProjectID, "task", v.Task.ID); err != nil {
+		return "", err
+	}
+	op := v.Meta.SubmitOperationID
+	if !op.Valid() {
+		return "unobserved", nil
+	}
+	r, err := s.ownedReceipt(ctx, who, op)
+	if errors.Is(err, commands.ErrNotFound) {
+		return "unobserved", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if r.Key.ProjectID != v.Task.ProjectID || r.Key.CommandType != "tasks.submit" || r.Status != commands.ReceiptSucceeded {
+		return "unobserved", nil
+	}
+	var result Result
+	if !s.now().Before(r.ResponseExpiresAt) || json.Unmarshal(r.ResponseSummary, &result) != nil ||
+		result.OperationID != op || result.TaskID != v.Task.ID || result.Revision != v.Task.Revision ||
+		result.State != "submitted" || v.Task.State != "submitted" || result.Round != v.Meta.Round ||
+		v.Attempt == nil || result.Attempt == nil || result.Attempt.ID != v.Attempt.ID ||
+		result.Attempt.TaskID != v.Task.ID || result.Attempt.SeatID != v.Seat.ID ||
+		result.Attempt.State != "submitted" || v.Attempt.State != "submitted" ||
+		result.Attempt.Fence != v.Attempt.Fence || !slices.Equal(result.OutputRefs, v.Task.OutputRefs) {
+		return "stale", nil
+	}
+	return "matched", nil
 }
 
 // Snapshot 是 T05 内部（workflow）使用的受信任读取，不做授权；调用者须已

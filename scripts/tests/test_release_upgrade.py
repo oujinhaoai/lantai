@@ -106,6 +106,92 @@ class SchemaAwareUpgrade(unittest.TestCase):
         report["compatible"] = True
         self.assertEqual(upgrade.schema_upgrade_mode(report), "same-schema")
 
+    def index_report(self):
+        report = self.report()
+        report["databases"][2]["applied_version"] = 15
+        report["databases"][4].update(applied_version=2, latest_version=3)
+        report["problems"] = [{"code": "migration_required"}]
+        return report
+
+    def test_index_only_and_malformed_or_mixed_reports(self):
+        report = self.index_report()
+        self.assertEqual(upgrade.schema_upgrade_mode(report), "index2-to3-offline-migration")
+        self.assertEqual(upgrade.schema_upgrade_mode(dict(report, databases=report["databases"][::-1])),
+                         "index2-to3-offline-migration")
+        for value in (None, [], {}, {"databases": None}, {"databases": [None] * 5}):
+            with self.subTest(value=value), self.assertRaises(RuntimeError):
+                upgrade.schema_upgrade_mode(value)
+        changes = [
+            lambda r: r.pop("compatible"), lambda r: r.update(compatible=True), lambda r: r.update(compatible=0),
+            lambda r: r.update(initialized=False), lambda r: r.update(marker={"migration": {}}),
+            lambda r: r.update(marker={"restore": {}}), lambda r: r.update(problems=[]),
+            lambda r: r.update(problems=[{"code": "disk_space_low"}]),
+            lambda r: r["problems"].append({"code": "migration_required"}),
+            lambda r: r["databases"].pop(), lambda r: r["databases"].append(r["databases"][0]),
+            lambda r: r["databases"][1].update(database="events"),
+            lambda r: r["databases"][1].update(database="unknown"),
+            lambda r: r["databases"][2].update(applied_version=14),
+            lambda r: r["databases"][0].update(latest_version=7),
+            lambda r: r["databases"][0].update(present=False),
+            lambda r: r["databases"][2].update(problems=["bad checksum"]),
+            lambda r: r["databases"][4].pop("latest_version"),
+            lambda r: r["databases"][4].update(applied_version=3, latest_version=2),
+            lambda r: r["databases"][4].update(applied_version=1),
+            lambda r: r["databases"][4].update(latest_version=4),
+        ]
+        for i, change in enumerate(changes):
+            report = self.index_report()
+            change(report)
+            with self.subTest(change=i), self.assertRaises(RuntimeError):
+                upgrade.schema_upgrade_mode(report)
+        for value in (True, 0, -1, 2.0, "2", None, [], {}):
+            report = self.index_report()
+            report["databases"][0].update(applied_version=value, latest_version=value)
+            with self.subTest(value=value), self.assertRaises(RuntimeError):
+                upgrade.schema_upgrade_mode(report)
+
+    def test_index_success_needs_bound_backup_rebuild_and_independent_old_restore(self):
+        versions = upgrade.schema_versions(self.index_report())
+        before = {name: v["applied_version"] for name, v in versions.items()}
+        point = dict(instance_id="synthetic", backup_id="original", package_sha256="a" * 64)
+        result = dict(upgrade_mode=upgrade.INDEX_MODE, schema_versions_before=versions,
+                      migration_upgrade_passed=True, independent_restore_passed=True,
+                      direct_upgrade_passed=False, rollback_passed=False, same_volume_old_image_rollback_supported=False,
+                      pre_upgrade_backup_verified=True, direct_start_rejected=True,
+                      forward_migration_passed=True, migration_replay_passed=True,
+                      migration_report=dict(before=before, after=dict(before, index=3), applied={"index": [3]}, noop=False),
+                      pre_upgrade_backup=dict(point, state="complete", recovery_epoch=1,
+                                              databases={k: v for k, v in before.items() if k != "index"}),
+                      independent_restore=dict(point, recovery_epoch=2, databases=before, package_only=True, restart_passed=True),
+                      index_rebuild=dict(staged_ready=0, ready=1, old_generation=7, generation=8, cold_ready_ms=30,
+                                         hit_position=513, candidate_passed=True, write_replay_passed=True,
+                                         before_bytes=4096, after_bytes=8192, growth_bytes=4096, postings=1024))
+        self.assertTrue(upgrade.upgrade_evidence_passed(result))
+        for key in result:
+            altered = deepcopy(result)
+            del altered[key]
+            self.assertFalse(upgrade.upgrade_evidence_passed(altered), key)
+            if isinstance(result[key], bool):
+                self.assertFalse(upgrade.upgrade_evidence_passed(dict(result, **{key: not result[key]})), key)
+        for section, key, value in [
+            ("pre_upgrade_backup", "state", "capturing"), ("pre_upgrade_backup", "databases", before),
+            ("independent_restore", "backup_id", "other"), ("independent_restore", "package_sha256", "b" * 64),
+            ("independent_restore", "recovery_epoch", 1), ("independent_restore", "package_only", False),
+            ("independent_restore", "databases", dict(before, index=3)), ("independent_restore", "restart_passed", False),
+            ("migration_report", "applied", {"index": [3], "runtime": [15]}), ("migration_report", "noop", True),
+            ("migration_report", "after", dict(before, index=3, ledger=6)), ("index_rebuild", "staged_ready", 1),
+            ("index_rebuild", "generation", 7), ("index_rebuild", "hit_position", 512),
+            ("index_rebuild", "candidate_passed", False), ("index_rebuild", "cold_ready_ms", None),
+            ("index_rebuild", "growth_bytes", 0), ("index_rebuild", "write_replay_passed", False),
+        ]:
+            altered = deepcopy(result)
+            altered[section][key] = value
+            self.assertFalse(upgrade.upgrade_evidence_passed(altered), (section, key))
+        for mode in ("same-schema", upgrade.RUNTIME_MODE, "unknown"):
+            self.assertFalse(upgrade.upgrade_evidence_passed(dict(result, upgrade_mode=mode)))
+        self.assertFalse(upgrade.upgrade_evidence_passed(dict(result, upgrade_mode="same-schema",
+                                                              direct_upgrade_passed=True, rollback_passed=True)))
+
     def test_migration_requires_recovery_and_rejects_same_volume_rollback_claim(self):
         result = {"upgrade_mode": "runtime14-to15-offline-migration", "migration_upgrade_passed": True,
                   "independent_restore_passed": True, "direct_upgrade_passed": False,
