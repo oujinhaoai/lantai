@@ -2,7 +2,54 @@
 
 这是 `internal/client` 的版本化本机 JSON 与 Go 调用契约，复用既有 [Push/Pull](client.md)、[存储](storage.md)和[著录](catalog.md)接口。没有新的服务端提交、授权或幂等状态机。批次只保存本机编排信息，committed 事实仍以服务端固定版本回执为准。
 
-本模块提供 `PrepareImport`、`ValidateImportPlan`、`Client.ApplyImport` 和 `Client.VerifyImport`；已通过 `lantai asset import plan/apply/verify` 接入[素材管理 CLI](asset-workflows.md)。不得因为一次开发测试通过就执行真实素材迁移。
+本模块通过 `lantai asset import plan/apply/verify` 接入[素材管理 CLI](asset-workflows.md)和 [Agent 批次工具](agent-batches.md)。开发测试仅使用合成素材。
+
+## SD 卡逐文件入藏
+
+在 macOS 或 Linux 上选择一个只含本次要入藏的 RAW、JPEG 和 WAV 的目录。先在目录外创建私有 `selection.json`。示例中的项目 ID 和许可只用于合成素材，实际声明由操作者确定。一个项目内每次独立采集使用一个稳定的 `batch_id`，首字符为小写字母或数字，其余可含小写字母、数字、下划线和连字符，共 1–32 字符。
+
+```json
+{
+  "schema": "lantai.asset-import-input/v1",
+  "card": {
+    "project_id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+    "batch_id": "card01",
+    "rights": {
+      "usage": "production",
+      "license": "LicenseRef-Owned",
+      "redistribute_raw": false,
+      "noai": true,
+      "sensitivity": "normal"
+    }
+  }
+}
+```
+
+```sh
+lantai asset import plan --input selection.json --directory card --output plan.json
+lantai asset import audit --input plan.json --directory card
+```
+
+以上两步离线。逐项审阅路径、权利、项目、配对、文件长度和原始 SHA-256，独立保存审阅通过的顶层 `digest`。执行时传入这个值，不从待执行文件自动取值。下列命令使用已配置的 `LANTAI_SERVER` 和私有会话文件路径 `LANTAI_SESSION`。
+
+```sh
+lantai asset import apply --input plan.json --directory card --state card-state \
+  --approved-digest "$REVIEWED_DIGEST" --output result-01.json
+lantai asset import verify --input plan.json --directory card --state card-state \
+  --report result-01.json --destination card-check --purpose archive_review --output verify-01.json
+```
+
+若中断或部分失败，保留原件、计划、批次号与原状态目录，再用相同摘要执行 apply，另选 `--output result-02.json`，核验时使用最新报告。计划和 SD 卡导出不覆盖不同内容。完成回执可原样重复读取。核验副本按 `card-check/<key>/<相对路径>` 写入，保留原目录层级。任何失败都不清除原件。
+
+- 输入用 `card` 替代手写的 `assets` 与 `excluded`。预检按斜杠相对路径排序，生成每文件一个新资产的冻结请求。每行 `source` 含 `path`、`kind`、`size`、`sha256` 和可选 `pair_id`。`key` 来自项目、批次与相对路径，同字节不同路径分别提交和验收。审计只估算重复字节。
+- 同目录、去扩展名后大小写折叠相同的两种或三种文件共享 `pair_id`。不同目录的同名文件分开，无搭档的文件保留独立条目。例中 `DCIM/100/A.ARW`、`DCIM/100/A.JPG`、`DCIM/100/A.WAV` 同组。按名称识别，未分析媒体内容、EXIF 或录音时间。
+- 版本沿用 `files[].path`、`cards/<batch_id>/<相对路径>` slug 和 `metadata.extra` 的 `source_path`、`source_kind`、`batch_id`、`occurrence_id`、可选 `pair_id`。验收核对固定版本的规范化内容摘要、原操作与实际下载字节。这些字段没有新增服务端配对或路径检索索引。
+- 支持不区分扩展名大小写的 RAW、DNG、ARW、CR2、CR3、NEF、RAF、ORF、RW2、JPG、JPEG、WAV。上限为 1,000 文件、30,000 遍历项、单文件 128 MiB 和本机 JSON 限额。隐藏项、未知格式、同组同类多份、路径冲突、链接、跨卷文件及不可移植命名均停止预检。选择可稳定报告文件身份的本机目录，换卷或重挂载后身份改变会拒绝续办。
+- `source_identity` 是源根及文件设备、文件号、大小、修改和变更时间的本机指纹。执行前重建整份计划，待传原件按固定目录句柄复核，单次仅缓存一个文件的已核对字节，提交前再次检查。身份指纹和本机绝对路径不进版本元数据。计划摘要用于比对，不能充当签名或远端授权。
+- SDK 调用 `Client.ApplyReviewedImport(ctx, plan, sourceRoot, stateDirectory, approvedDigest)`。首次使用空的私有状态目录。批次锁覆盖整次执行，`import.json` 绑定项目、批次、实例和身份，未完成时须由原身份在原实例续办。每条的创建与提交键分别由 `card.create.` 和 `card.commit.` 加原 `key` 构成。首次失败停止，后续条目保留 `not_attempted`。
+- 上传完成只说明字节已经送达。提交结果未知时查原 operation 和上传身份，再沿原键获取确切的提交回执。若未查到操作，只有原上传仍开放、身份和已验证文件完全匹配且没有成功回执，才允许同键重放。缺少证据时停止。若单项回执已落盘而批次行尚未写入，先用原回执补齐该行。
+
+小型合成验收可执行 `go test -race -tags=lantai_test_hooks -count=1 -v ./tests/integration -run '^TestCardImportAgentResume$'`。用例经 CLI、内存 MCP 与进程内 HTTP 处理器使用真实存储和台账，模拟响应丢失、提交前中断和本地回执写入间隙。夹具用合成字节测试归档，不验证相机格式解码或实际网络部署。
 
 ## 1. 输入与只读计划
 
@@ -49,7 +96,7 @@
 
 ## 2. 显式执行与断点恢复
 
-只有 `client.ApplyImport(ctx, plan, sourceRoot, stateDirectory)` 发起写请求。计划不会自动执行；源根与状态根不得相同或互相包含。状态目录必须私有、不得是链接；Unix 新目录使用 0700，Windows 新目录使用现有私有安全描述符（当前用户显式 owner/ACL），已有目录只检查，不自动修改权限。
+手写选择通过 `client.ApplyImport(ctx, plan, sourceRoot, stateDirectory)` 执行，SD 卡计划必须另传审阅摘要。计划不会自动执行。源根与状态根不得相同或互相包含。状态目录必须私有、不得是链接。Unix 新目录使用 0700，Windows 新目录使用现有私有安全描述符（当前用户显式 owner/ACL），已有目录只检查，不自动修改权限。
 
 本机 `import.json` 绑定 schema、HTTPS origin、计划摘要和有序资产键。每个资产原封不动复用独立的 `<key>.push.json`，由既有 `Push` 在首次请求前保存 create/commit 幂等键并处理分片、原 operation 对账和提交重放。批次没有第二套服务端提交状态机。整个 Apply 固定同一个私有状态根目录句柄，批次报告与每项 Push 的读取、落盘和锁均从该根派生；网络请求期间状态根或祖先被换成链接/其他目录时返回非空错误与部分报告，不能把状态写入源目录。恢复原状态目录后仍使用原计划、schema、锁文件名和 create/commit 幂等键续跑，不新建替代操作。此锚定适配仅用于批次内部，公开 `Client.Push` 的签名及原路径状态行为保持原样。
 

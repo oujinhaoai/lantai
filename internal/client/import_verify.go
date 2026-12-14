@@ -10,17 +10,23 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/oujinhaoai/lantai/internal/contract/canonjson"
+	"github.com/oujinhaoai/lantai/internal/contract/digest"
 )
 
 type ImportVerifyResult struct {
-	Key       string `json:"key"`
-	Status    string `json:"status"`
-	Files     int    `json:"files"`
-	Bytes     int64  `json:"bytes"`
-	ErrorCode string `json:"error_code,omitempty"`
+	Key       string      `json:"key"`
+	Source    *CardSource `json:"source,omitempty"`
+	Status    string      `json:"status"`
+	Files     int         `json:"files"`
+	Bytes     int64       `json:"bytes"`
+	ErrorCode string      `json:"error_code,omitempty"`
 }
 type ImportVerifyReport struct {
 	Schema                string               `json:"schema"`
+	ProjectID             string               `json:"project_id,omitempty"`
+	BatchID               string               `json:"batch_id,omitempty"`
 	Origin                string               `json:"origin"`
 	PlanDigest            string               `json:"plan_digest"`
 	Complete              bool                 `json:"complete"`
@@ -49,6 +55,7 @@ func (c *Client) VerifyImport(ctx context.Context, plan ImportPlan, report Impor
 	if err := c.validateImportReport(plan, report); err != nil {
 		return out, err
 	}
+	out.ProjectID, out.BatchID = report.ProjectID, report.BatchID
 	stateDir, err := importAbsolute(stateDirectory)
 	if err != nil {
 		return out, err
@@ -63,14 +70,18 @@ func (c *Client) VerifyImport(ctx context.Context, plan ImportPlan, report Impor
 	if err = importPrivateDirectory(stateDir); err != nil {
 		return out, err
 	}
-	statePath := filepath.Join(stateDir, "import.json")
-	unlock, err := lockState(statePath)
+	stateFile, err := OpenPinnedPrivateOutput(filepath.Join(stateDir, "import.json"))
+	if err != nil {
+		return out, err
+	}
+	defer stateFile.Close()
+	unlock, err := stateFile.lockState()
 	if err != nil {
 		return out, err
 	}
 	defer unlock()
 	var saved ImportReport
-	if err = LoadState(statePath, &saved); err != nil {
+	if err = stateFile.loadState(&saved); err != nil {
 		return out, err
 	}
 	a, _ := json.Marshal(saved)
@@ -78,24 +89,26 @@ func (c *Client) VerifyImport(ctx context.Context, plan ImportPlan, report Impor
 	if string(a) != string(b) {
 		return out, errors.New("client: verification report differs from original import state")
 	}
-	if err = importNoLinks(target, true); err != nil {
+	marker, err := OpenPinnedPrivateOutput(filepath.Join(target, ".lantai-import-verify.json"))
+	if err != nil {
 		return out, err
 	}
-	if err = os.MkdirAll(target, 0700); err != nil {
-		return out, err
-	}
-	marker := filepath.Join(target, ".lantai-import-verify.json")
+	defer marker.Close()
 	wanted := importVerifyBinding{Schema: "lantai.asset-import-verify-binding/v1", Origin: c.Origin(), PlanDigest: plan.Digest}
 	var bound importVerifyBinding
-	if err = LoadState(marker, &bound); errors.Is(err, os.ErrNotExist) {
-		entries, e := os.ReadDir(target)
+	if err = marker.loadState(&bound); errors.Is(err, os.ErrNotExist) {
+		entries, e := fs.ReadDir(marker.root.FS(), ".")
 		if e != nil {
 			return out, e
 		}
 		if len(entries) != 0 {
 			return out, errors.New("client: verification destination must be empty or bound to the original plan")
 		}
-		if err = SaveState(marker, wanted); err != nil {
+		data, e := json.Marshal(wanted)
+		if e != nil {
+			return out, e
+		}
+		if err = marker.WriteOriginal(append(data, '\n')); err != nil {
 			return out, err
 		}
 	} else if err != nil {
@@ -121,20 +134,33 @@ func (c *Client) VerifyImport(ctx context.Context, plan ImportPlan, report Impor
 	var failures []error
 	for i, item := range plan.Input.Assets {
 		r := report.Results[i]
-		vr := ImportVerifyResult{Key: item.Key, Status: "not_committed"}
+		vr := ImportVerifyResult{Key: item.Key, Source: item.Source, Status: "not_committed"}
 		if !importCommitted(r.Status) {
 			out.Results = append(out.Results, vr)
 			failures = append(failures, errors.New("client: cannot verify an import item without a committed receipt"))
 			continue
 		}
-		err = c.importCheckManifest(ctx, item, r)
+		err = marker.check()
+		if err == nil {
+			err = c.importCheckManifest(ctx, item, r, report.InstanceID)
+		}
 		if err == nil {
 			// The workset implementation pins the complete target root, verifies
 			// instance/asset/version/content digest and rechecks root identity
 			// around every read grant and transfer. Do not grow a second download
 			// implementation here or pin only the item's replaceable subtree.
 			workset := WorksetInput{Schema: WorksetSchema, Entries: []WorksetEntry{{AssetID: r.AssetID, VersionID: r.VersionID, Destination: item.Key}}}
-			_, err = c.PullWorkset(ctx, workset, target, purpose)
+			var checked WorksetPlan
+			checked, err = c.InspectWorkset(ctx, workset)
+			if err == nil && item.Source != nil {
+				md, e := cardManifestDigest(item.Push)
+				if e != nil || len(checked.Entries) != 1 || checked.Entries[0].InstanceID != report.InstanceID || checked.Entries[0].ManifestDigest != md {
+					err = errors.New("client: card verification manifest changed before transfer")
+				}
+			}
+			if err == nil {
+				_, err = c.downloadWorkset(ctx, checked, target, purpose, marker.root)
+			}
 		}
 		if err == nil {
 			files := map[string]InputFile{}
@@ -156,12 +182,18 @@ func (c *Client) VerifyImport(ctx context.Context, plan ImportPlan, report Impor
 		}
 		out.Results = append(out.Results, vr)
 	}
+	if err = marker.check(); err != nil {
+		failures = append(failures, err)
+	}
+	if err = stateFile.check(); err != nil {
+		failures = append(failures, err)
+	}
 	out.Complete = len(failures) == 0 && len(out.Results) == len(plan.Input.Assets)
 	out.CurrentRemoteVerified = out.Complete
 	return out, errors.Join(failures...)
 }
 
-func (c *Client) importCheckManifest(ctx context.Context, item ImportAsset, result ImportResult) error {
+func (c *Client) importCheckManifest(ctx context.Context, item ImportAsset, result ImportResult, instance string) error {
 	endpoint := "/api/v1/assets/" + url.PathEscape(result.AssetID) + "/versions/" + url.PathEscape(result.VersionID) + "?view=full"
 	r, err := c.ReadResourceJSON(ctx, endpoint)
 	if err != nil {
@@ -169,23 +201,39 @@ func (c *Client) importCheckManifest(ctx context.Context, item ImportAsset, resu
 	}
 	var version struct {
 		Manifest *struct {
-			Content struct {
-				Files []InputFile `json:"files"`
-			} `json:"content"`
+			AssetID        string          `json:"asset_id"`
+			VersionID      string          `json:"version_id"`
+			ProjectID      string          `json:"project_id"`
+			InstanceID     string          `json:"instance_id"`
+			OperationID    string          `json:"operation_id"`
+			ManifestDigest digest.Digest   `json:"manifest_digest"`
+			Content        json.RawMessage `json:"content"`
 		} `json:"manifest"`
 	}
 	if err = r.Decode(&version); err != nil {
 		return err
 	}
-	if version.Manifest == nil || len(version.Manifest.Content.Files) != len(item.Push.Content.Files) {
+	var content struct {
+		Files []InputFile `json:"files"`
+	}
+	if version.Manifest == nil || json.Unmarshal(version.Manifest.Content, &content) != nil || len(content.Files) != len(item.Push.Content.Files) {
 		return errors.New("client: exact version file count differs from import plan")
+	}
+	if item.Source != nil {
+		md, err := cardManifestDigest(item.Push)
+		m := version.Manifest
+		canonical, hashErr := canonjson.Canonicalize(m.Content)
+		if err != nil || hashErr != nil || digest.Of(canonical) != md || m.AssetID != result.AssetID || m.VersionID != result.VersionID ||
+			m.InstanceID != instance || m.ProjectID != item.Push.ProjectID || m.OperationID != result.OperationID || m.ManifestDigest != md {
+			return errors.New("client: exact version differs from the original card occurrence")
+		}
 	}
 	expected := map[string]InputFile{}
 	for _, f := range item.Push.Content.Files {
 		expected[f.Path] = f
 	}
 	seen := map[string]bool{}
-	for _, f := range version.Manifest.Content.Files {
+	for _, f := range content.Files {
 		want, ok := expected[f.Path]
 		if !ok || seen[f.Path] || want != f {
 			return errors.New("client: exact version manifest differs from import plan")

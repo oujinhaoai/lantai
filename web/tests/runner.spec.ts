@@ -79,9 +79,43 @@ test("a read-only project session can inspect, refresh and lose access without i
       return route.fulfill({
         json: {
           project_id,
-          task,
+          task: {
+            ...task,
+            state: "claimed",
+            seat_state: "claimed",
+            attempt_state: "active",
+            selection: "not_open",
+            attempt_id: "01J00000000000000000000004",
+            expires_at: new Date(Date.now() + 60000).toISOString(),
+          },
           task_round: 1,
-          items: [],
+          items: [
+            {
+              run_id: "01J00000000000000000000005",
+              task_round: 1,
+              revision: 2,
+              attempt_id: "01J00000000000000000000004",
+              run_state: "waiting_input",
+              handoff: "awaiting_authorization",
+              input_snapshot_digest: "sha256:" + "3".repeat(64),
+              checkpoints: 1,
+              human_inputs: 1,
+              termination_confirmed: true,
+              unresolved_effects: 0,
+              server_usage: {
+                model_calls: 0,
+                wall_time_ms: 0,
+                tool_calls: 0,
+                artifact_bytes: 0,
+              },
+              budget_limits: {
+                model_calls: 1,
+                wall_time_ms: 1000,
+                tool_calls: 0,
+                artifact_bytes: 1024,
+              },
+            },
+          ],
           complete: true,
           receipt_status: "unobserved",
         },
@@ -97,9 +131,16 @@ test("a read-only project session can inspect, refresh and lose access without i
   await expect(view).toContainText("预览不会入队");
   await view.getByRole("button", { name: /查看状态/ }).click();
   await expect(view).toContainText("未观察到本人可见的回执");
+  await expect(view).toContainText("等待授权");
+  await view.getByText("核对原记录（只读）").click();
+  await expect(
+    view.getByText("lantai task attempts --id " + task.task_id),
+  ).toBeVisible();
+  await expect(view.locator("form, input")).toHaveCount(0);
   await view.getByRole("button", { name: "刷新" }).click();
   await expect(view.getByRole("alert")).toHaveText("当前账号没有访问权限。");
   await expect(view).not.toContainText(task.task_id);
+  await expect(view).not.toContainText("等待授权");
   await view.getByRole("button", { name: "节点登记" }).click();
   await expect(view).toContainText("本页无可见的节点登记");
   expect(reads).toEqual([

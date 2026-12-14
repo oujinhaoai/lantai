@@ -72,7 +72,7 @@ func TestRecoveryPackageCanonicalStageResume(t *testing.T) {
 	}
 	var staged string
 	var stagedInfo os.FileInfo
-	for _, cause := range []error{syscall.ENOSPC, syscall.ENOTSUP, os.ErrPermission} {
+	for _, cause := range []error{syscall.ENOSPC, syscall.ENOTSUP, syscall.EINVAL, os.ErrPermission} {
 		disk := recoveryPackageIO{publish: func(temp, final string) error {
 			staged = temp
 			stagedInfo, err = os.Stat(temp)
@@ -85,6 +85,9 @@ func TestRecoveryPackageCanonicalStageResume(t *testing.T) {
 		var phase *RecoveryPackageBuildError
 		if !errors.As(err, &phase) || phase.Stage != "publish" || !errors.Is(err, cause) || strings.Contains(err.Error(), "/private/") {
 			t.Fatalf("missing redacted diagnostic: %v", err)
+		}
+		if cause == syscall.EINVAL && phase.Reason != "operation_unsupported" {
+			t.Fatalf("exclusive publication refused: %v", err)
 		}
 		if _, e := os.Stat(target); !os.IsNotExist(e) {
 			t.Fatal("failure reported a final path")

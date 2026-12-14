@@ -14,6 +14,7 @@ import (
 	ax "github.com/oujinhaoai/lantai/internal/agent_execution"
 	"github.com/oujinhaoai/lantai/internal/commands"
 	ae "github.com/oujinhaoai/lantai/internal/contract/agentexec"
+	"github.com/oujinhaoai/lantai/internal/contract/clock"
 	dc "github.com/oujinhaoai/lantai/internal/contract/device"
 	"github.com/oujinhaoai/lantai/internal/contract/digest"
 	"github.com/oujinhaoai/lantai/internal/contract/execution"
@@ -39,7 +40,7 @@ func TestRunnerReadOnlyViews(t *testing.T) {
 	h, err := httpapi.New(httpapi.Deps{
 		Identity: app.Identity, Catalog: app.Catalog, Storage: app.Storage, Query: app.Query,
 		Tasks: app.Tasks, Execution: app.Execution, Operations: app,
-	}, httpapi.Config{InstanceID: app.Instance.InstanceID()})
+	}, httpapi.Config{InstanceID: app.Instance.InstanceID(), Clock: e.clk})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +197,17 @@ func TestRunnerReadOnlyViews(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	seal := ax.SealRequest{Mutation: mut(r, in.Fence), Outcome: execution.RunExecutionSucceeded, Stopped: true, CandidateIDs: []ids.ID{}, Limitations: []string{"fixture-private"}}
+	content := []byte("fixture-private")
+	candidate := ae.ArtifactCandidate{
+		Contract: "lantai.artifact-candidate/v1", ID: ids.New(), TaskRunID: r.Run.ID, AttemptID: a.ID, ManifestDigest: version.ManifestDigest,
+		Files: []ae.ArtifactFile{{Path: "content.txt", SHA256: shaOf(content), Size: int64(len(content))}}, Purpose: "fixture-private",
+		ProvenanceRefs: []ids.ID{}, LicenseEvidenceRefs: []ids.ID{}, ValidationState: "pending",
+	}
+	r, err = app.Execution.Candidate(ctx, owner, e.key(), ax.CandidateRequest{Mutation: mut(r, in.Fence), Candidate: candidate, Ref: version.Ref})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seal := ax.SealRequest{Mutation: mut(r, in.Fence), Outcome: execution.RunExecutionSucceeded, Stopped: true, CandidateIDs: []ids.ID{candidate.ID}, Limitations: []string{"fixture-private"}}
 	key := e.key()
 	r, err = app.Execution.Seal(ctx, owner, key, seal)
 	if err != nil {
@@ -205,13 +216,18 @@ func TestRunnerReadOnlyViews(t *testing.T) {
 	if _, err = app.Execution.Seal(ctx, owner, key, seal); err != nil {
 		t.Fatal(err)
 	}
-	observe(status, `"run_state":"execution_succeeded"`, `"state":"claimed"`, `"receipt_status":"unobserved"`, string(r.Result.ResultDigest))
+	observe(status, `"run_state":"execution_succeeded"`, `"state":"claimed"`, `"receipt_status":"unobserved"`, string(r.Result.ResultDigest), `"handoff":"verify_artifacts"`)
+	missing := r
+	missing.CandidateRefs = nil
+	if row, err := runnerview.Observe(missing, f.task(task), r.Run.ID, e.clk.Now()); err != nil || row.Handoff != "" {
+		t.Fatal("unbound candidate triggered a handoff", err)
+	}
 	submitted, err := app.Tasks.Submit(ctx, owner, e.key(), tasks.SubmitRequest{AttemptRef: attemptRef(f, task, a), OutputRefs: []ids.PermanentRef{version.Ref}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	current := f.task(task)
-	observe(status, `"selection":"await_human_review"`, `"receipt_status":"matched"`, string(submitted.OperationID))
+	observe(status, `"selection":"await_human_review"`, `"receipt_status":"matched"`, string(submitted.OperationID), `"handoff":"verify_artifacts"`)
 	changed := current
 	changed.Task.Revision++
 	if state, err := app.Tasks.SubmissionStatus(ctx, browser.Context, changed); err != nil || state != "stale" {
@@ -220,7 +236,7 @@ func TestRunnerReadOnlyViews(t *testing.T) {
 	observe(status+"&limit=1", `"complete":false`, `"next_cursor":"`+string(r.Run.ID)+`"`)
 	observe(status+"&limit=1&after="+string(r.Run.ID), `"items":[]`, `"complete":true`)
 	other := request(viewer, "GET", status, 200)
-	if bytes.Contains(other, []byte(submitted.OperationID)) || !bytes.Contains(other, []byte(`"receipt_status":"unobserved"`)) {
+	if bytes.Contains(other, []byte(submitted.OperationID)) || bytes.Contains(other, []byte("verify_artifacts")) || !bytes.Contains(other, []byte(`"receipt_status":"unobserved"`)) {
 		t.Fatal("receipt escaped its owner")
 	}
 	runs, err := app.Execution.List(ctx, owner, task, "", 20)
@@ -242,13 +258,54 @@ func TestRunnerReadOnlyViews(t *testing.T) {
 		t.Fatal(err)
 	}
 	observe("status?project_id="+string(project)+"&task_id="+string(interrupted), `"state":"reconciling"`, `"unresolved_effects":1`, `"selection":"reconciliation_or_cancel_review"`)
+	for _, tc := range []struct{ kind, hint string }{
+		{"external_action_approval", "awaiting_authorization"}, {"clarification", "input_required"},
+	} {
+		id := create(tc.kind)
+		input, run := start(id)
+		run, err = app.Execution.Ask(ctx, owner, e.key(), ax.InputRequest{
+			CheckpointRequest: ax.CheckpointRequest{Mutation: mut(run, input.Fence), Stopped: true, Checkpoint: manualCheckpoint(f, run)},
+			Input:             ax.HumanInput{ID: ids.New(), Kind: tc.kind, Question: "fixture-private", ExpiresAt: clock.Format(e.clk.Now().Add(time.Second))},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := "status?project_id=" + string(project) + "&task_id=" + string(id)
+		before := f.task(id)
+		observe(path, `"handoff":"`+tc.hint+`"`, `"input_snapshot_digest":"`+string(input.Input.Digest)+`"`)
+		unbound := run
+		unbound.Inputs = slices.Clone(run.Inputs)
+		unbound.Inputs[0].Question = "different target"
+		if row, err := runnerview.Observe(unbound, before, run.Run.ID, e.clk.Now()); err != nil || row.Handoff != "" {
+			t.Fatal("input changed without changing its target digest", err)
+		}
+		previous := before
+		previous.Meta.Round++
+		if row, err := runnerview.Observe(run, previous, run.Run.ID, e.clk.Now()); err != nil || row.Handoff != "" {
+			t.Fatal("previous round triggered a current handoff", err)
+		}
+		expiry, err := clock.Parse(before.Attempt.ExpiresAt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if row, err := runnerview.Observe(run, before, run.Run.ID, expiry); err != nil || row.Handoff != "attempt_expired" {
+			t.Fatal("expired attempt was actionable", err)
+		}
+		request(browser, "POST", path, 404)
+		e.clk.Advance(time.Second)
+		observe(path, `"handoff":"input_expired"`)
+		after, err := app.Execution.Read(ctx, owner, run.Run.ID)
+		if err != nil || !reflect.DeepEqual(run, after) || !reflect.DeepEqual(before, f.task(id)) {
+			t.Fatal("handoff changed original input, attempt or execution", err)
+		}
+	}
 	e.setRole(agent.ID, identity.RoleViewer, false)
 	request(viewer, "GET", status, 404)
 	e.clk.Advance(commands.ResponseTTL)
 	request(browser, "GET", status, 401)
 	browser = login(identity.ChannelBrowser, identity.ScopeRead)
 	observe(status, `"state":"submitted"`, `"receipt_status":"stale"`)
-	if bytes.Contains(request(browser, "GET", status, 200), []byte(submitted.OperationID)) {
+	if body := request(browser, "GET", status, 200); bytes.Contains(body, []byte(submitted.OperationID)) || bytes.Contains(body, []byte("verify_artifacts")) {
 		t.Fatal("expired receipt shown as current")
 	}
 }

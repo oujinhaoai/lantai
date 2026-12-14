@@ -1,6 +1,6 @@
 # Agent 批次工具与原上传状态
 
-stdio MCP 在显式 `--workspace DIR` 内提供原 `lantai asset` 的八个批次动作，
+stdio MCP 在显式 `--workspace DIR` 内提供原 `lantai asset` 的批次动作，
 复用同一 `internal/client` 实现，不增加入藏、下载或审批真源。
 各路径为工作区相对路径；输入必须是私有、无歧义 JSON，不能包含未知字段。
 完整结果保存为私有 JSON，工具上下文只返回摘要、回执路径、SHA256 与字节数。
@@ -9,7 +9,7 @@ stdio MCP 在显式 `--workspace DIR` 内提供原 `lantai asset` 的八个批�
 | --- | --- | --- |
 | `import_plan` | `asset import plan` | 无 |
 | `import_audit` | `asset import audit` | 原计划与明确本机源根（仅估算） |
-| `import_apply` | `asset import apply` | `state_directory` |
+| `import_apply` | `asset import apply` | `state_directory`，SD 卡计划另需 `approved_digest` |
 | `import_verify` | `asset import verify` | `state_directory`、`report_file`、`destination`、显式 `purpose` |
 | `workset_plan` | `asset workset plan` | 无 |
 | `workset_pull` | `asset workset pull` | 显式 `purpose` |
@@ -23,6 +23,8 @@ stdio MCP 在显式 `--workspace DIR` 内提供原 `lantai asset` 的八个批�
 ```json
 {"input_file":"specs/import.json","directory":"source","output_file":"reports/plan.json"}
 ```
+
+[SD 卡逐文件入藏](asset-import.md#sd-卡逐文件入藏)使用相同工具。给 `import_plan` 的输入文件声明 `card`，通过 `batch_report_page` 逐页核对计划的项目、批次、行键与 `source` 中的相对路径、大小、原始 SHA-256、配对标识。经审阅通过后，将原摘要 `plan_digest` 作为 `approved_digest` 传给 `import_apply`，不要误用导出文件的 `receipt_sha256`。部分报告保留，续办指定新 `output_file`。SD 卡扫描只在显式本机 CLI、SDK 和 stdio MCP 入口开放，设备作业不接受此模式。
 
 `import_plan` 只读所选来源，不写远端。先检查原计划，再用 `import_apply`
 显式写入，始终复用原 plan/state_directory，不能因部分失败或未知副作用换键。

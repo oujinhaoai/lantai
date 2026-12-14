@@ -6546,6 +6546,11 @@ components:
         task_round: {type: integer, minimum: 1}
         attempt_id: {$ref: '../schemas/common/v1/defs.schema.json#/$defs/ulid'}
         run_state: {$ref: '../schemas/common/v1/execution.schema.json#/$defs/task_run_state'}
+        input_snapshot_digest: {$ref: '../schemas/common/v1/defs.schema.json#/$defs/digest'}
+        handoff:
+          description: 仅为当前读取时可证明的接手提示。未决执行禁止推断成失败或自动重派。缺失不证明无需核对。
+          type: string
+          enum: [awaiting_authorization, input_required, execution_unknown, verify_artifacts, input_expired, attempt_expired]
         server_usage: {$ref: '../schemas/agent-execution/v1/defs.schema.json#/$defs/budget_usage'}
         budget_limits: {$ref: '../schemas/agent-execution/v1/defs.schema.json#/$defs/budget_limits'}
         termination_confirmed: {type: boolean}

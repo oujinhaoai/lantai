@@ -54,6 +54,7 @@ type UploadFile struct {
 	PartURLTemplate string `json:"part_url_template"`
 }
 type Upload struct {
+	ProjectID   string       `json:"project_id"`
 	UploadID    string       `json:"upload_id"`
 	OperationID string       `json:"operation_id"`
 	State       string       `json:"state"`
@@ -155,12 +156,21 @@ func (c *Client) pushWithStateFile(ctx context.Context, in PushInput, directory 
 	if err != nil {
 		return Response{}, err
 	}
-	raw, _ := json.Marshal(in)
+	return c.pushPrepared(ctx, in, directory, stateFile, uploadOnly, nil)
+}
+
+// Caller holds the per-item lock. Card imports supply one verified snapshot
+// and their original deterministic keys, and share the same transfer protocol.
+func (c *Client) pushPrepared(ctx context.Context, in PushInput, directory string, stateFile pushStateFile, uploadOnly bool, card *cardUpload) (Response, error) {
+	raw, err := json.Marshal(in)
+	if err != nil {
+		return Response{}, err
+	}
 	sum := sha256.Sum256(raw)
 	hash := hex.EncodeToString(sum[:])
 	var state PushState
 	err = stateFile.loadState(&state)
-	if errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, os.ErrNotExist) && card == nil {
 		state = PushState{Schema: "lantai.client-push/v1", Origin: c.Origin(), RequestHash: hash, CreateKey: string(ids.New()), CommitKey: string(ids.New())}
 		if err = stateFile.saveState(state); err != nil {
 			return Response{}, err
@@ -174,6 +184,11 @@ func (c *Client) pushWithStateFile(ctx context.Context, in PushInput, directory 
 	if state.RequestHash != hash {
 		return Response{}, errcode.New(errcode.IdempotencyConflict, "client: state belongs to a different request; restore its original input and reuse the same state")
 	}
+	if card != nil {
+		if err := card.checkState(state); err != nil {
+			return Response{}, err
+		}
+	}
 	body, err := commitBody(in)
 	if err != nil {
 		return Response{}, err
@@ -182,7 +197,16 @@ func (c *Client) pushWithStateFile(ctx context.Context, in PushInput, directory 
 	// lost. The authoritative idempotent command still supplies the exact receipt.
 	if state.Committing && !uploadOnly {
 		if state.OperationID != "" {
-			if _, err = c.Do(ctx, http.MethodGet, "/api/v1/operations/"+url.PathEscape(state.OperationID), nil, Options{}); err != nil {
+			op, err := c.Do(ctx, http.MethodGet, "/api/v1/operations/"+url.PathEscape(state.OperationID), nil, Options{})
+			if card != nil {
+				err = card.reconcile(ctx, c, state, op, err)
+			}
+			if err != nil {
+				return Response{}, err
+			}
+		}
+		if card != nil {
+			if err := card.recheck(ctx); err != nil {
 				return Response{}, err
 			}
 		}
@@ -212,6 +236,9 @@ func (c *Client) pushWithStateFile(ctx context.Context, in PushInput, directory 
 		if upload.UploadID == "" || upload.OperationID == "" {
 			return r, errors.New("client: server omitted upload identity")
 		}
+		if card != nil && !card.matches(upload) {
+			return Response{}, errors.New("client: card upload identity differs")
+		}
 		state.UploadID, state.OperationID = upload.UploadID, upload.OperationID
 		if err = stateFile.saveState(state); err != nil {
 			return Response{}, err
@@ -232,11 +259,16 @@ func (c *Client) pushWithStateFile(ctx context.Context, in PushInput, directory 
 	if upload.UploadID != state.UploadID || upload.OperationID != state.OperationID || len(upload.Files) != len(local) {
 		return Response{}, errors.New("client: upload no longer matches the saved request")
 	}
-	root, err := os.OpenRoot(directory)
-	if err != nil {
-		return Response{}, err
+	var root *os.Root
+	if card == nil {
+		root, err = os.OpenRoot(directory)
+		if err != nil {
+			return Response{}, err
+		}
+		defer root.Close()
+	} else if !card.matches(upload) {
+		return Response{}, errors.New("client: resumed card upload differs")
 	}
-	defer root.Close()
 	seen := map[string]bool{}
 	for _, f := range upload.Files {
 		input, ok := local[f.SHA256]
@@ -267,12 +299,16 @@ func (c *Client) pushWithStateFile(ctx context.Context, in PushInput, directory 
 			if err != nil {
 				return Response{}, err
 			}
-			file, openErr := root.Open(filepath.FromSlash(input.Path))
-			if openErr != nil {
-				return Response{}, openErr
+			if card != nil {
+				err = c.uploadPartReader(ctx, u, bytes.NewReader(card.snapshot), offset, size)
+			} else {
+				file, openErr := root.Open(filepath.FromSlash(input.Path))
+				if openErr != nil {
+					return Response{}, openErr
+				}
+				err = c.uploadPart(ctx, u, file, offset, size)
+				file.Close()
 			}
-			err = c.uploadPart(ctx, u, file, offset, size)
-			file.Close()
 			if err != nil {
 				return Response{}, err
 			}
@@ -283,6 +319,11 @@ func (c *Client) pushWithStateFile(ctx context.Context, in PushInput, directory 
 	}
 	if uploadOnly {
 		return c.Do(ctx, http.MethodGet, "/api/v1/uploads/"+url.PathEscape(state.UploadID), nil, Options{})
+	}
+	if card != nil {
+		if err := card.recheck(ctx); err != nil {
+			return Response{}, err
+		}
 	}
 	state.Committing = true
 	if err = stateFile.saveState(state); err != nil {
@@ -296,7 +337,7 @@ func (c *Client) finishPush(ctx context.Context, body any, stateFile pushStateFi
 		return r, err
 	}
 	state.Result = bytes.Clone(r.Body)
-	if err = stateFile.saveState(state); err != nil {
+	if err = stateFile.saveState(*state); err != nil {
 		return Response{}, fmt.Errorf("client: server accepted commit but local receipt save failed; retry the same state: %w", err)
 	}
 	return r, nil

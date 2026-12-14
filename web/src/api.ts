@@ -198,10 +198,27 @@ export const typeNames: Record<string, string> = {
   scene: "场景",
   production: "制作成果",
 };
+// Shared by the approval dialog, the directory overview and scheduled events.
+export const backupPublicationErrors: Record<string, string> = {
+  backup_publish_unsupported:
+    "备份挂载不支持完整包所需的原子无覆盖发布。请由部署管理员改用支持该操作的独立私有挂载，保留原备份与失败任务。",
+  backup_publish_unsafe:
+    "备份目录或文件未通过无覆盖与身份检查。请保留现场，核查挂载、文件链接和外部写入。",
+  backup_publish_permission_denied:
+    "发布检查遇到权限问题。请核对服务账户属主、私有权限和写入权限。",
+  backup_publish_insufficient_space:
+    "发布检查时备份空间或配额不足。请检查目标卷和服务账户配额。",
+  backup_publish_cleanup_failed:
+    "未能确认发布检查文件已安全清理。请由部署管理员核查目录，保留未知文件。",
+  backup_publish_check_failed:
+    "无法完成发布检查。请核查挂载是否只读、存储读写和刷盘状态。",
+};
+
 export function message(e: unknown) {
   const code = e instanceof APIError ? e.code : "UNKNOWN";
   if (e instanceof APIError && code === "STORAGE_UNAVAILABLE") {
     const packageReasons: Record<string, string> = {
+      ...backupPublicationErrors,
       backup_package_hardlinks:
         "完整包的硬链接计数异常，已拒绝下载。请保留原包，由部署管理员核查额外链接或文件系统报告；不要放宽权限或删除未知链接。",
       backup_package_permissions:

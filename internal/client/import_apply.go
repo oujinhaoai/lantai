@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 
@@ -17,15 +18,20 @@ const ImportReportSchema = "lantai.asset-import-report/v1"
 const ImportHistoricalReceipts = "historical_receipts"
 
 type ImportResult struct {
-	Key         string `json:"key"`
-	Status      string `json:"status"`
-	AssetID     string `json:"asset_id,omitempty"`
-	VersionID   string `json:"version_id,omitempty"`
-	OperationID string `json:"operation_id,omitempty"`
-	ErrorCode   string `json:"error_code,omitempty"`
+	Key         string      `json:"key"`
+	Source      *CardSource `json:"source,omitempty"`
+	Status      string      `json:"status"`
+	AssetID     string      `json:"asset_id,omitempty"`
+	VersionID   string      `json:"version_id,omitempty"`
+	OperationID string      `json:"operation_id,omitempty"`
+	ErrorCode   string      `json:"error_code,omitempty"`
 }
 type ImportReport struct {
 	Schema                string         `json:"schema"`
+	ProjectID             string         `json:"project_id,omitempty"`
+	BatchID               string         `json:"batch_id,omitempty"`
+	InstanceID            string         `json:"instance_id,omitempty"`
+	PrincipalID           string         `json:"principal_id,omitempty"`
 	Origin                string         `json:"origin"`
 	PlanDigest            string         `json:"plan_digest"`
 	Complete              bool           `json:"complete"`
@@ -56,6 +62,16 @@ func (r *ImportReport) UnmarshalJSON(b []byte) error {
 // Push state on failure, grants permissions, publishes versions or deletes a
 // source. A partial report is returned with any error and saved after each item.
 func (c *Client) ApplyImport(ctx context.Context, plan ImportPlan, sourceRoot, stateDirectory string) (ImportReport, error) {
+	return c.ApplyReviewedImport(ctx, plan, sourceRoot, stateDirectory, "")
+}
+
+// ApplyReviewedImport requires an independently supplied review digest for a
+// generated card selection. Hand-written v1 selections remain compatible.
+func (c *Client) ApplyReviewedImport(ctx context.Context, plan ImportPlan, sourceRoot, stateDirectory, approvedDigest string) (ImportReport, error) {
+	card := plan.Input.Card
+	if (card != nil || approvedDigest != "") && (approvedDigest == "" || approvedDigest != plan.Digest) {
+		return ImportReport{}, errors.New("client: supply the original reviewed plan digest")
+	}
 	report := ImportReport{Schema: ImportReportSchema, Origin: c.Origin(), PlanDigest: plan.Digest, CompletionBasis: ImportHistoricalReceipts, Results: []ImportResult{}}
 	if err := ValidateImportPlan(ctx, plan, sourceRoot); err != nil {
 		return report, err
@@ -66,6 +82,20 @@ func (c *Client) ApplyImport(ctx context.Context, plan ImportPlan, sourceRoot, s
 	}
 	if err = importDisjoint(plan.SourceRoot, stateDir); err != nil {
 		return report, err
+	}
+	var cardRoot *os.Root
+	if card != nil {
+		cardRoot, err = openWorksetRoot(plan.SourceRoot, false)
+		if err != nil || cardRoot == nil {
+			return report, errors.New("client: card source unavailable")
+		}
+		defer cardRoot.Close()
+		// Create through pinned components, never through a substituted link.
+		stateRoot, e := openWorksetRoot(stateDir, true)
+		if e != nil {
+			return report, e
+		}
+		stateRoot.Close()
 	}
 	if err = importPrivateDirectory(stateDir); err != nil {
 		return report, err
@@ -83,18 +113,41 @@ func (c *Client) ApplyImport(ctx context.Context, plan ImportPlan, sourceRoot, s
 		return report, err
 	}
 	defer unlock()
-	if err = stateFile.loadState(&report); errors.Is(err, os.ErrNotExist) {
+	err = stateFile.loadState(&report)
+	fresh := errors.Is(err, os.ErrNotExist)
+	if err != nil && !fresh {
+		return ImportReport{}, err
+	}
+	if card != nil && fresh {
+		entries, readErr := fs.ReadDir(stateFile.root.FS(), ".")
+		if readErr != nil || len(entries) != 1 || entries[0].Name() != stateFile.name+".lock" {
+			return ImportReport{}, errors.New("client: use an empty card state directory or restore its original batch receipt")
+		}
+		report.ProjectID, report.BatchID = string(card.ProjectID), card.BatchID
+		report.InstanceID, report.PrincipalID, err = c.metadataActor(ctx)
+		if err != nil {
+			return ImportReport{}, err
+		}
+	}
+	if fresh {
 		for _, a := range plan.Input.Assets {
-			report.Results = append(report.Results, ImportResult{Key: a.Key, Status: "not_attempted"})
+			report.Results = append(report.Results, ImportResult{Key: a.Key, Source: a.Source, Status: "not_attempted"})
 		}
 		if err = stateFile.saveState(report); err != nil {
 			return report, err
 		}
-	} else if err != nil {
-		return report, err
 	}
 	if err = c.validateImportReport(plan, report); err != nil {
-		return report, err
+		return ImportReport{}, err
+	}
+	if card != nil && !fresh && !report.Complete {
+		instance, principal, e := c.metadataActor(ctx)
+		if e != nil {
+			return report, e
+		}
+		if instance != report.InstanceID || principal != report.PrincipalID {
+			return ImportReport{}, errors.New("client: use the original instance and principal for this card")
+		}
 	}
 	var failures []error
 	for i, a := range plan.Input.Assets {
@@ -106,31 +159,34 @@ func (c *Client) ApplyImport(ctx context.Context, plan ImportPlan, sourceRoot, s
 		// Rehash before every write/resume, including runs whose earlier item was
 		// committed. Never silently send changed content under frozen keys.
 		dir := filepath.Join(plan.SourceRoot, filepath.FromSlash(a.Directory))
-		for _, f := range a.Push.Content.Files {
-			if err = importNoLinks(filepath.Join(dir, filepath.FromSlash(f.Path)), false); err != nil {
+		if card == nil {
+			for _, f := range a.Push.Content.Files {
+				if err = importNoLinks(filepath.Join(dir, filepath.FromSlash(f.Path)), false); err != nil {
+					break
+				}
+			}
+			if err == nil {
+				_, err = PreparePush(ctx, a.Push, dir)
+			}
+			if err != nil {
+				failures = append(failures, err)
 				break
 			}
-		}
-		if err == nil {
-			_, err = PreparePush(ctx, a.Push, dir)
-		}
-		if err != nil {
-			failures = append(failures, err)
-			break
 		}
 		pushFile, stateErr := stateFile.sibling(a.Key + ".push.json")
 		if stateErr != nil {
 			return report, stateErr
 		}
-		defer pushFile.Close()
 		// A receipt saved by Push records the historical acceptance even when the
 		// process stopped before saving the batch row. It does not prove that a
 		// restored server still contains this version. Reuse the original keys;
 		// current remote presence requires VerifyImport with read permission.
 		var saved PushState
 		var response Response
-		loadErr := pushFile.loadState(&saved)
-		if loadErr == nil && len(saved.Result) > 0 {
+		if card != nil {
+			u := &cardUpload{PinnedPrivateOutput: pushFile, root: cardRoot, directory: dir, item: a, instance: report.InstanceID}
+			response, err = c.pushCard(ctx, u, report.Results[i])
+		} else if loadErr := pushFile.loadState(&saved); loadErr == nil && len(saved.Result) > 0 {
 			prepared, _ := json.Marshal(a.Push)
 			hash := importSHA(prepared)
 			if saved.Schema != "lantai.client-push/v1" || saved.Origin != c.Origin() || saved.RequestHash != hash || saved.CreateKey == "" || saved.CommitKey == "" {
@@ -178,11 +234,17 @@ func (c *Client) ApplyImport(ctx context.Context, plan ImportPlan, sourceRoot, s
 		if err != nil {
 			result = ImportResult{Key: a.Key, Status: "unknown", ErrorCode: importErrorCode(err)}
 			var current PushState
-			if pushFile.loadState(&current) == nil && current.Origin == c.Origin() && ids.ID(current.OperationID).Valid() {
+			loadErr := pushFile.loadState(&current)
+			if card != nil && report.Results[i].Status == "not_attempted" && errors.Is(loadErr, os.ErrNotExist) {
+				// No durable keys, so pushCard could not have sent a request.
+				failures = append(failures, err)
+				break
+			}
+			if loadErr == nil && current.Origin == c.Origin() && ids.ID(current.OperationID).Valid() {
 				result.OperationID = current.OperationID
 			}
 			var apiErr *APIError
-			if errors.As(err, &apiErr) && !apiErr.Protocol && apiErr.Status >= 400 && apiErr.Status < 500 {
+			if errors.As(err, &apiErr) && !apiErr.Protocol && apiErr.Status >= 400 && apiErr.Status < 500 && (card == nil || !current.Committing) {
 				result.Status = "failed"
 			}
 			// Preserve any known committed identity instead of downgrading it.
@@ -191,10 +253,19 @@ func (c *Client) ApplyImport(ctx context.Context, plan ImportPlan, sourceRoot, s
 			}
 			failures = append(failures, fmt.Errorf("client: import item %s did not complete; reuse the original state: %w", a.Key, err))
 		}
+		result.Source = a.Source
+		if card != nil && err == nil && report.Results[i].Status == "committed" {
+			// A checked, unchanged receipt needs neither a POST nor a rewrite.
+			continue
+		}
 		report.Results[i] = result
 		report.Complete = importAllDescribed(report.Results)
 		if saveErr := stateFile.saveState(report); saveErr != nil {
 			return report, saveErr
+		}
+		if err != nil && card != nil {
+			// Preserve the remaining reviewed occurrences as not_attempted.
+			break
 		}
 	}
 	report.Complete = importAllDescribed(report.Results)
@@ -214,7 +285,25 @@ func (c *Client) validateImportReport(plan ImportPlan, report ImportReport) erro
 	if report.Schema != ImportReportSchema || report.Origin != c.Origin() || report.PlanDigest != plan.Digest || len(report.Results) != len(plan.Input.Assets) {
 		return errors.New("client: import report/state belongs to a different plan or server")
 	}
+	if card := plan.Input.Card; card != nil {
+		if report.ProjectID != string(card.ProjectID) || report.BatchID != card.BatchID || !ids.ID(report.InstanceID).Valid() || !ids.ID(report.PrincipalID).Valid() {
+			return errors.New("client: mismatched card batch identity")
+		}
+	} else if report.ProjectID != "" || report.BatchID != "" || report.InstanceID != "" || report.PrincipalID != "" {
+		return errors.New("client: unexpected card batch identity")
+	}
 	for i, r := range report.Results {
+		src := plan.Input.Assets[i].Source
+		if (src == nil) != (r.Source == nil) || src != nil && *src != *r.Source {
+			return errors.New("client: card source receipt differs from plan")
+		}
+		if plan.Input.Card != nil {
+			_, known := errcode.Lookup(errcode.Code(r.ErrorCode))
+			if (!known && r.ErrorCode != "" && r.ErrorCode != "IMPORT_INCOMPLETE") ||
+				r.OperationID != "" && !ids.ID(r.OperationID).Valid() || !importCommitted(r.Status) && (r.AssetID != "" || r.VersionID != "") {
+				return errors.New("client: invalid card receipt fields")
+			}
+		}
 		if r.Key != plan.Input.Assets[i].Key {
 			return errors.New("client: import report asset order differs from plan")
 		}

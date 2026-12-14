@@ -38,8 +38,12 @@ func (c *Client) uploadPart(ctx context.Context, authorizedURL string, f *os.Fil
 	if !st.Mode().IsRegular() || offset > st.Size() || size > st.Size()-offset {
 		return errors.New("client: file no longer matches the upload range")
 	}
+	return c.uploadPartReader(ctx, authorizedURL, f, offset, size)
+}
+
+func (c *Client) uploadPartReader(ctx context.Context, authorizedURL string, f io.ReaderAt, offset, size int64) error {
 	hash := sha256.New()
-	if _, err = io.CopyBuffer(hash, contextReader{ctx, io.NewSectionReader(f, offset, size)}, make([]byte, 256<<10)); err != nil {
+	if _, err := io.CopyBuffer(hash, contextReader{ctx, io.NewSectionReader(f, offset, size)}, make([]byte, 256<<10)); err != nil {
 		return err
 	}
 	headers := http.Header{"Content-Type": []string{"application/octet-stream"}, "Lantai-Part-Sha256": []string{hex.EncodeToString(hash.Sum(nil))}}

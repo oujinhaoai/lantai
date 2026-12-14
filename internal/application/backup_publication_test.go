@@ -5,6 +5,7 @@ package application
 import (
 	"bytes"
 	"context"
+	"encoding/base32"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -21,6 +22,7 @@ import (
 	"github.com/oujinhaoai/lantai/internal/contract/ids"
 	"github.com/oujinhaoai/lantai/internal/identity"
 	"github.com/oujinhaoai/lantai/internal/identity/httpauth"
+	"github.com/oujinhaoai/lantai/internal/identity/totp"
 	"github.com/oujinhaoai/lantai/internal/identity/totp/totptest"
 	"github.com/oujinhaoai/lantai/internal/operations"
 	"github.com/oujinhaoai/lantai/internal/storage"
@@ -129,6 +131,24 @@ func TestBackupManagementHTTPDownloadColdRestore(t *testing.T) {
 	const root = "/api/v1/admin/backups"
 	var accepted BackupJob
 	start := approve(identity.ActBackupStart, identity.ApproveBackup{Kind: "start"})
+	// Reject before accepting a job. A read-only refresh must retain the
+	// diagnostic, and the same authorized operation can retry after repair.
+	b.testPublicationFault = func(dir string) error {
+		return &os.PathError{Op: "probe", Path: dir, Err: operations.ErrRecoveryPublishUnsupported}
+	}
+	var refused errcode.Envelope
+	reply := request("POST", root, "start", map[string]any{"grant_id": start}, 503, &refused)
+	if refused.Error.Code != errcode.StorageUnavailable || len(refused.Error.Details) != 1 ||
+		refused.Error.Details[0].Reason != "backup_publish_unsupported" || strings.Contains(reply.Body.String(), b.root) {
+		t.Fatal("missing redacted publication refusal")
+	}
+	var overview backupmgmt.Overview
+	request("GET", root, "", nil, 200, &overview)
+	if overview.Availability.Available || overview.Availability.Error != "backup_publish_unsupported" ||
+		overview.Current != nil || overview.LastSuccess != nil || !a.Ready() {
+		t.Fatal("failed admission changed business or lost the diagnostic", overview)
+	}
+	b.testPublicationFault = nil
 	request("POST", root, "start", map[string]any{"grant_id": start}, 202, &accepted)
 	if !accepted.ID.Valid() || accepted.State != "draining" || accepted.Package != nil {
 		t.Fatal("unexpected admission receipt", accepted)
@@ -182,7 +202,7 @@ func TestBackupManagementHTTPDownloadColdRestore(t *testing.T) {
 		}
 	}
 	original, err := os.ReadFile(final + ".detached")
-	if err != nil || !bytes.Equal(original, raw) {
+	if err != nil || !bytes.Equal(original, raw) || backupDigest(original) != p.SHA256 {
 		t.Fatal("original artifact changed", err)
 	}
 	home := a.Instance.Layout().Home
@@ -204,20 +224,49 @@ func TestBackupManagementHTTPDownloadColdRestore(t *testing.T) {
 	if err != nil || info.SHA256 != p.SHA256 || info.Manifest.PackageID != p.ID || info.Manifest.BackupID != job.BackupID {
 		t.Fatal("independent package verification", err)
 	}
-	target := t.TempDir()
+	target, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	marker, err := RestorePackage(ctx, saved, operations.RestoreOptions{Home: target}, identity.Config{Password: testPassword})
 	if err != nil || marker.Restore == nil || marker.Restore.Stage != "reconciliation_required" ||
 		marker.Restore.ManifestDigest != info.Manifest.ManifestDigest || marker.Restore.BackupID != job.BackupID ||
 		marker.InstanceID != info.Manifest.InstanceID || marker.RecoveryEpoch != info.Manifest.RecoveryEpoch+1 {
 		t.Fatal("wrong cold restore point or missing gate", err)
 	}
-	restored, err := OpenOffline(ctx, Options{Instance: operations.Options{Home: target}, Identity: identity.Config{Password: testPassword}})
+	opts := Options{Instance: operations.Options{Home: target, Clock: clk}, Identity: identity.Config{Password: testPassword}}
+	offline, err := OpenOffline(ctx, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer offline.Close(context.Background())
+	if offline.Ready() {
+		t.Fatal("business admission opened without reconciliation")
+	}
+	if err := offline.Maintenance(ctx, func(c context.Context) error {
+		reset, err := offline.Identity.BeginOfflineReset(c, "ada", "synthetic isolated recovery password")
+		if err != nil {
+			return err
+		}
+		seed, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(reset.Enrollment.Secret)
+		if err != nil {
+			return err
+		}
+		_, err = reset.Confirm(c, totp.Code(seed, totp.Counter(clk.Now())), "synthetic managed package recovery drill")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err = offline.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := OpenRecoveryDrill(ctx, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer restored.Close(context.Background())
-	if restored.Ready() {
-		t.Fatal("business admission opened without reconciliation")
+	if !restored.Ready() || restored.Instance.Marker().Restore == nil || restored.BackupManagement() != nil {
+		t.Fatal("isolated drill is not ready or lost its recovery restrictions")
 	}
 	v, err := restored.Ledger.Version(ctx, version.AssetID, version.VersionID)
 	if err != nil || v.ProjectID != project.ProjectID || v.ManifestDigest != version.ManifestDigest {

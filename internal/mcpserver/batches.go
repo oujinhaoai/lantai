@@ -17,6 +17,7 @@ import (
 )
 
 type BatchArgs struct {
+	ApprovedDigest      string `json:"approved_digest,omitempty"`
 	InputFile           string `json:"input_file"`
 	Directory           string `json:"directory"`
 	OutputFile          string `json:"output_file"`
@@ -53,8 +54,8 @@ func (a *adapter) batchTools(has func(string) bool) {
 	}{
 		{"import_audit", "uploads", "Revalidate an original local import plan and count identical selected bytes separately per declared project. Estimate only; no upload, merging, deletion, or source retirement. Saves a private immutable audit outside the source.", true},
 		{"workset_audit", "exact_read", "Rehash only the exact files named in a completed fixed workset receipt in the selected local copy; report missing/changed/unsafe files and declared dependencies. Historical receipt is not current remote authority or native continuation. No repair, download, or transfer; saves a private immutable audit.", true},
-		{"import_plan", "uploads", "Hash an explicit private JSON import selection inside directory, without remote writes. Saves an immutable original plan outside the source and returns only bounded counts/hash; inspect it before import_apply.", true},
-		{"import_apply", "uploads", "Apply only the original reviewed import plan with its original private state_directory. Saves every partial historical receipt; unknown and description_pending never cause replacement keys. Input/source changes fail closed. Output is a bounded receipt; verify actual remote bytes separately.", false},
+		{"import_plan", "uploads", "Hash an explicit private JSON selection or a dedicated RAW/JPEG/WAV tree with schema lantai.asset-import-input/v1 and card {project_id,batch_id,rights}. Offline, immutable plan. Review each occurrence with batch_report_page before import_apply.", true},
+		{"import_apply", "uploads", "Apply the reviewed import plan with its original private state_directory. Card mode requires approved_digest from the reviewed plan_digest and a fresh output_file after partial results. Unknown and description_pending retain original keys. Verify actual remote bytes separately.", false},
 		{"import_verify", "exact_read", "Recheck the original plan, report and state against current remote permissions/purpose and actual downloaded SHA/size in an independent destination. Explicit purpose required. Historical receipts alone cannot set current_remote_verified.", false},
 		{"workset_plan", "exact_read", "Plan exact workset references, destinations, entrypoints and declared dependencies without transfer grants or file writes. Save an immutable plan outside the workset; no native app is launched.", true},
 		{"workset_pull", "exact_read", "Pull a fixed workset input into directory using current purpose/authority and exact byte verification. Existing different files are never overwritten; original inputs resume. Saves a private complete/partial receipt outside the workset.", false},
@@ -78,6 +79,9 @@ func (a *adapter) executeBatch(ctx context.Context, action string, immutable boo
 	}
 	if err := a.checkBatchWorkspace(); err != nil {
 		return fail(err)
+	}
+	if in.ApprovedDigest != "" && action != "import_apply" {
+		return fail(errcode.New(errcode.SchemaInvalid, "approved_digest requires import_apply"))
 	}
 	input, err := a.localPath(in.InputFile, false)
 	if err != nil {
@@ -181,8 +185,21 @@ func (a *adapter) executeBatch(ctx context.Context, action string, immutable boo
 		if _, err = a.workspaceStoredDirectory(plan.SourceRoot); err != nil {
 			return fail(err)
 		}
+		if plan.Input.Card != nil {
+			immutable = true
+		}
 		if action == "import_apply" {
-			value, err = a.c.ApplyImport(ctx, plan, directory, state)
+			if plan.Input.Card != nil {
+				if err = output.CheckImportOutput(state, in.ApprovedDigest); err != nil {
+					return fail(err)
+				}
+			}
+			var report client.ImportReport
+			report, err = a.c.ApplyReviewedImport(ctx, plan, directory, state, in.ApprovedDigest)
+			if err != nil && (plan.Input.Card != nil || report.Schema == "") && len(report.Results) == 0 {
+				return fail(err)
+			}
+			value = report
 		} else {
 			var report client.ImportReport
 			if err = a.loadBatchPrivate(priorReport, &report); err != nil {
@@ -339,14 +356,23 @@ func batchSummary(value any) map[string]any {
 	case client.LocalWorksetAudit:
 		out["schema"], out["input_digest"], out["complete"], out["verified_count"], out["missing_count"], out["changed_count"], out["unavailable_count"], out["current_remote_authorized"], out["source_retirement_authorized"] = v.Schema, v.InputDigest, v.Complete, v.VerifiedCount, v.MissingCount, v.ChangedCount, v.UnavailableCount, false, false
 	case client.ImportPlan:
+		if card := v.Input.Card; card != nil {
+			out["project_id"], out["batch_id"] = card.ProjectID, card.BatchID
+		}
 		out["schema"], out["plan_digest"], out["planned"], out["selected_files"], out["selected_bytes"], out["uncovered"] = v.Schema, v.Digest, len(v.Input.Assets), v.SelectedFiles, v.SelectedBytes, len(v.Uncovered)
 	case client.ImportReport:
+		if v.BatchID != "" {
+			out["project_id"], out["batch_id"] = v.ProjectID, v.BatchID
+		}
 		counts := map[string]int{}
 		for _, r := range v.Results {
 			counts[r.Status]++
 		}
 		out["schema"], out["plan_digest"], out["complete"], out["completion_basis"], out["current_remote_verified"], out["counts"] = v.Schema, v.PlanDigest, v.Complete, v.CompletionBasis, v.CurrentRemoteVerified, counts
 	case client.ImportVerifyReport:
+		if v.BatchID != "" {
+			out["project_id"], out["batch_id"] = v.ProjectID, v.BatchID
+		}
 		counts := map[string]int{}
 		for _, r := range v.Results {
 			counts[r.Status]++

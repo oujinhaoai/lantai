@@ -18,6 +18,7 @@ import (
 
 	"github.com/oujinhaoai/lantai/internal/contract/authz"
 	"github.com/oujinhaoai/lantai/internal/contract/canonjson"
+	"github.com/oujinhaoai/lantai/internal/contract/clock"
 	"github.com/oujinhaoai/lantai/internal/contract/errcode"
 	"github.com/oujinhaoai/lantai/internal/contract/ids"
 	"github.com/oujinhaoai/lantai/internal/identity/httpauth"
@@ -43,6 +44,9 @@ func New(deps Deps, cfg Config) (*Handler, error) {
 	}
 	if cfg.MaxJSONBytes == 0 {
 		cfg.MaxJSONBytes = DefaultMaxJSONBytes
+	}
+	if cfg.Clock == nil {
+		cfg.Clock = clock.System{}
 	}
 	if cfg.APITimeout == 0 {
 		cfg.APITimeout = 30 * time.Second

@@ -95,7 +95,7 @@ test("administrator creates a real verified backup and persists the daily schedu
     page
       .getByRole("heading", { name: "备份目录", exact: true })
       .locator("..")
-      .getByText("可用", { exact: true }),
+      .getByText("基础检查通过", { exact: true }),
   ).toBeVisible();
   await noOverflow(page);
   await page.getByRole("button", { name: "立即备份" }).click();
@@ -511,6 +511,22 @@ test("BM-UI-03: every configured directory and disk failure stays actionable wit
     await expect(directory).toContainText(text);
     await expect(page.getByRole("button", { name: "立即备份" })).toBeDisabled();
     await expect(page.getByText("尚无成功备份", { exact: true })).toBeVisible();
+  }
+  for (const [code, text] of [
+    ["backup_publish_unsupported", "改用支持该操作的独立私有挂载"],
+    ["backup_publish_unsafe", "无覆盖与身份检查"],
+    ["backup_publish_permission_denied", "写入权限"],
+    ["backup_publish_insufficient_space", "空间或配额不足"],
+    ["backup_publish_cleanup_failed", "保留未知文件"],
+    ["backup_publish_check_failed", "存储读写和刷盘状态"],
+  ]) {
+    directoryError = code;
+    await page.getByRole("button", { name: "刷新状态" }).click();
+    await expect(directory).toContainText(text);
+    await expect(directory).toContainText("刷新时只读取目录信息");
+    await expect(
+      page.getByRole("button", { name: "修复后重试备份" }),
+    ).toBeEnabled();
   }
   directoryError = "";
   for (const [code, text] of [

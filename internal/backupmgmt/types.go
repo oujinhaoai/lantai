@@ -22,6 +22,12 @@ var (
 	ErrScopeStale          = errors.New("backup control scope no longer matches the active attempt")
 )
 
+// AdmissionError is a redacted refusal before an online job is accepted.
+type AdmissionError struct{ Reason string }
+
+func (e *AdmissionError) Error() string { return e.Reason }
+func (e *AdmissionError) Unwrap() error { return ErrUnavailable }
+
 // PackageUnavailableError separates an unsafe or changed completed artifact
 // from a missing/unavailable backup directory. Reason is a fixed public code.
 type PackageUnavailableError struct{ Reason string }
@@ -67,8 +73,8 @@ type PackageService interface {
 	OpenPackage(context.Context, ids.ID, string) (PackageReader, Package, error)
 }
 type Availability struct {
-	// CheckedAt records the last completed admission/idle probe, not a live
-	// guarantee. During an active job filesystem probing is deliberately deferred.
+	// CheckedAt records the last admission or read-only directory inspection.
+	// A retained publication failure keeps its original timestamp.
 	CheckedAt     *time.Time `json:"checked_at,omitempty"`
 	CheckDeferred bool       `json:"check_deferred"`
 	Configured    bool       `json:"configured"`

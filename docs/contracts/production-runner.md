@@ -128,3 +128,30 @@ lantai runner nodes --server https://gateway.example --session-file operator-ses
 状态页只核对当前任务的 `tasks.submit` 回执。本人可见、响应未过期且任务修订、轮次、尝试和产出均相符时才显示 `matched` 与操作标识。过期或绑定不符显示 `stale`，缺失或不可见显示 `unobserved`。执行成功不能证明已交付，交付回执也不能代替人审。任务预览和状态接口对应能力 `runner_read`，节点登记对应 `runner_nodes`，均不启用 `managed_runner`。
 
 使用合成数据在进程内验证接口与刷新行为，可运行 `go test ./tests/integration -run '^TestRunnerReadOnlyViews$' -count=1`。网页渲染用例随 `web/` 下的 `npm run test:unit` 运行。
+
+### 接手时核对原记录
+
+状态页和本机文稿 `runner status` 都以已有 Task、Attempt、TaskRun 和调用者可见回执为依据。`input_snapshot_digest` 对应原运行冻结的输入。可选 `handoff` 只解释一次观察，不改变任何状态。检查任务轮次、当前尝试、固定输入、停止证据和有效期，无法绑定时不提供肯定提示。服务端按自身时钟判断过期。本机还核对原私有日志与当前服务端记录。若原运行不在本机查询的首个 20 条摘要内，保留精确运行观察，可在网页翻页核对。
+
+| 接手提示 | 显示条件与核对内容 |
+| --- | --- |
+| 等待授权 `awaiting_authorization` | 当前运行已停止并等待输入。最近检查点和未答复、未到期的 `external_action_approval` 请求与固定目标匹配。查看原请求范围，答复不会授予权限。 |
+| 输入欠缺 `input_required` | 相同约束下有澄清、范围或预算请求。不能靠历史问题计数或剩余预算推测。 |
+| 执行未知 `execution_unknown` | 发现未决效果、取消待确认、待对账、终态未经停止确认，或原日志仍处于派发未明、命令待确认阶段。按原记录对账，禁止重派。 |
+| 产物待核验 `verify_artifacts` | 已确认停止的成功封存结果绑定当前待核验候选和固定版本。若任务已交付，还需本人可见且匹配的原交付回执。核验文件与验收条件，保留独立人审。 |
+| 请求或租约过期 `input_expired`、`attempt_expired` | 仅报告观察时的过期事实，不推断拒绝、失败或重试许可。 |
+
+网页只展示摘要。展开「核对原记录」和「查原运行」可取得以下只读命令。先在终端配置 `LANTAI_SERVER` 和本人私有会话文件路径 `LANTAI_SESSION`。用原标识对照 Attempt 和 Run，交付操作只在回执匹配时展示。Job 独立于 Task，凭原 Job 编号核对 JobAttempt，不依据时间或节点名猜测关联。`ORIGINAL_STATE` 限原执行设备上的私有文稿状态目录。
+
+```sh
+lantai task attempts --id "$TASK_ID"
+lantai run show --id "$RUN_ID"
+lantai operation --id "$SUBMIT_OPERATION_ID"
+lantai job list --project "$PROJECT_ID" --limit 20
+lantai job show --id "$JOB_ID"
+lantai runner status --state "$ORIGINAL_STATE"
+```
+
+没有可见回执时保留 `unobserved`，避免通过区分不存在与无权查看泄露事实。已过期或不匹配的回执保留 `stale`。缺少封存和停止证据时不据此宣告执行失败。节点登记、任务预览和问题答复均不会触发授权、派发、重发或决定。
+
+原日志、跨身份观察、响应过期和不重派用 `go test -race -tags=lantai_test_hooks -count=1 ./tests/integration -run '^TestRunnerHandoffOriginalJournal$'` 验证。

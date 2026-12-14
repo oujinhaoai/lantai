@@ -94,17 +94,6 @@ func runnerNodes(devices DeviceAPI) runnerRead {
 	}
 }
 
-type runnerStatusPage struct {
-	ProjectID         ids.ID               `json:"project_id"`
-	Task              runnerview.QueueItem `json:"task"`
-	TaskRound         int                  `json:"task_round"`
-	ReceiptStatus     string               `json:"receipt_status"`
-	SubmitOperationID ids.ID               `json:"submit_operation_id,omitempty"`
-	Items             []runnerview.Run     `json:"items"`
-	Complete          bool                 `json:"complete"`
-	NextCursor        ids.ID               `json:"next_cursor,omitempty"`
-}
-
 // Read every visible run on this page. Run IDs do not order attempts and a
 // journal's local phase cannot be inferred from any server-side state.
 func (h *Handler) runnerStatus(ctx context.Context, who authz.Context, q runnerQuery) (any, error) {
@@ -119,7 +108,7 @@ func (h *Handler) runnerStatus(ctx context.Context, who authz.Context, q runnerQ
 	if err != nil {
 		return nil, err
 	}
-	out := runnerStatusPage{ProjectID: q.project, Task: task, TaskRound: v.Meta.Round, ReceiptStatus: "unobserved", Items: []runnerview.Run{}}
+	out := runnerview.StatusPage{ProjectID: q.project, Task: task, TaskRound: v.Meta.Round, ReceiptStatus: "unobserved", Items: []runnerview.Run{}}
 	if op := v.Meta.SubmitOperationID; op.Valid() {
 		// Operation rechecks caller ownership and current project visibility.
 		// A hidden receipt is indistinguishable from a missing one.
@@ -151,12 +140,15 @@ func (h *Handler) runnerStatus(ctx context.Context, who authz.Context, q runnerQ
 		if err != nil {
 			return nil, err
 		}
-		row, err := runnerview.Observe(record, v, item.ID)
+		row, err := runnerview.Observe(record, v, item.ID, h.cfg.Clock.Now())
 		if err != nil {
 			return nil, err
 		}
 		if row.Revision < item.Revision {
 			return nil, invalid("run revision changed")
+		}
+		if row.Handoff == "verify_artifacts" && task.State == "submitted" && out.ReceiptStatus != "matched" {
+			row.Handoff = ""
 		}
 		out.Items = append(out.Items, row)
 		prev = item.ID

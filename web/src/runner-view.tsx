@@ -24,6 +24,8 @@ type Budget = {
   tokens?: number;
 };
 type Run = {
+  handoff?: string;
+  input_snapshot_digest?: string;
   run_id: string;
   revision: number;
   task_round: number;
@@ -101,7 +103,7 @@ const seatStates: Record<string, string> = {
   cancelled: "已取消",
 };
 const attemptStates: Record<string, string> = {
-  active: "有效",
+  active: "已领取",
   reconciling: "待对账",
   submitted: "已提交",
   cancelled: "已取消",
@@ -126,6 +128,27 @@ const runStates: Record<string, string> = {
   execution_succeeded: "执行成功",
   failed: "执行失败",
 };
+const handoffs = {
+  awaiting_authorization: [
+    "等待授权",
+    "原执行已停在外部动作授权请求。请核对原请求范围，答复不会授予权限。",
+  ],
+  input_required: [
+    "输入欠缺",
+    "原执行在等待澄清、范围或预算答复。请先核对原问题和固定输入。",
+  ],
+  execution_unknown: [
+    "执行未知",
+    "待对账。保留原尝试与固定输入，核对原执行回执，请勿重派。",
+  ],
+  verify_artifacts: [
+    "产物待核验",
+    "请核对封存候选的固定版本、文件摘要与验收要求。",
+  ],
+  input_expired: ["输入请求已过期", "请查原运行记录，过期无法说明执行结果。"],
+  attempt_expired: ["尝试租约已过期", "请核对原尝试的停止证据和回执。"],
+} as const;
+type Handoff = keyof typeof handoffs;
 const types: Record<string, string> = {
   produce: "制作",
   ingest: "入藏",
@@ -172,6 +195,11 @@ function validRun(r: Run) {
     r.task_round > 0 &&
     (r.attempt_id === undefined || id(r.attempt_id)) &&
     Object.hasOwn(runStates, r.run_state) &&
+    (r.handoff === undefined ||
+      (typeof r.handoff === "string" && Object.hasOwn(handoffs, r.handoff))) &&
+    (r.input_snapshot_digest === undefined ||
+      (typeof r.input_snapshot_digest === "string" &&
+        /^sha256:[0-9a-f]{64}$/.test(r.input_snapshot_digest))) &&
     typeof r.termination_confirmed === "boolean" &&
     [r.unresolved_effects, r.checkpoints, r.human_inputs].every(count) &&
     (r.result_digest === undefined ||
@@ -203,6 +231,7 @@ function validPage(page: Page, project: string, selection: Selection) {
         typeof page.complete !== "boolean" ||
         page.task.task_id !== selection.task ||
         !validTask(page.task) ||
+        !["matched", "unobserved", "stale"].includes(page.receipt_status) ||
         !count(page.task_round) ||
         page.task_round < 1 ||
         !page.items.every(validRun)
@@ -247,6 +276,24 @@ function validPage(page: Page, project: string, selection: Selection) {
   }
 }
 
+function unresolved(t: Task) {
+  return (
+    t.unresolved_effects > 0 ||
+    t.state === "reconciling" ||
+    t.seat_state === "reconciling" ||
+    t.attempt_state === "reconciling"
+  );
+}
+
+function Hint({ kind }: { kind: Handoff }) {
+  const [label, help] = handoffs[kind];
+  return (
+    <p className="runner-hint">
+      <strong>{label}</strong> · {help}
+    </p>
+  );
+}
+
 function TaskSummary({ task: t }: { task: Task }) {
   return (
     <div>
@@ -264,29 +311,85 @@ function TaskSummary({ task: t }: { task: Task }) {
       {t.unresolved_effects > 0 && (
         <strong>未决效果 {t.unresolved_effects} 项</strong>
       )}
+      {unresolved(t) && <Hint kind="execution_unknown" />}
     </div>
   );
 }
 
-function RunObservation({ run: r, current }: { run: Run; current: boolean }) {
-  const u = r.server_usage,
-    b = r.budget_limits;
-  const needsReview =
+function runHint(
+  r: Run,
+  t: Task,
+  current: boolean,
+  matched: boolean,
+): Handoff | undefined {
+  if (
+    r.handoff === "execution_unknown" ||
     r.unresolved_effects > 0 ||
     r.run_state === "needs_reconciliation" ||
-    r.run_state === "cancelling";
+    r.run_state === "cancelling" ||
+    (current && unresolved(t)) ||
+    (["execution_succeeded", "failed", "cancelled"].includes(r.run_state) &&
+      !r.termination_confirmed)
+  )
+    return "execution_unknown";
+  if (
+    !current ||
+    !r.input_snapshot_digest ||
+    t.selection === "reconciliation_or_cancel_review"
+  )
+    return;
+  const active =
+    t.attempt_state === "active" &&
+    t.state === "claimed" &&
+    t.seat_state === "claimed";
+  if (active && r.handoff === "attempt_expired") return r.handoff;
+  if (!r.termination_confirmed) return;
+  if (
+    r.run_state === "waiting_input" &&
+    active &&
+    r.checkpoints > 0 &&
+    r.human_inputs > 0 &&
+    (r.handoff === "awaiting_authorization" ||
+      r.handoff === "input_required" ||
+      r.handoff === "input_expired")
+  )
+    return r.handoff;
+  if (
+    r.run_state === "execution_succeeded" &&
+    r.result_digest &&
+    r.handoff === "verify_artifacts" &&
+    (active || matched)
+  )
+    return r.handoff;
+}
+
+function RunObservation({
+  run: r,
+  task,
+  current,
+  matched,
+}: {
+  run: Run;
+  task: Task;
+  current: boolean;
+  matched: boolean;
+}) {
+  const u = r.server_usage,
+    b = r.budget_limits;
+  const hint = runHint(r, task, current, matched);
+  const unknown = hint === "execution_unknown";
+  const unsealed =
+    ["execution_succeeded", "failed"].includes(r.run_state) && !r.result_digest;
   return (
     <li className="panel">
       <h3>
-        {r.run_state === "execution_succeeded" &&
-        (!r.result_digest || !r.termination_confirmed || needsReview)
-          ? "执行结果待核实"
-          : runStates[r.run_state]}{" "}
-        · 第 {r.task_round} 轮{" "}
+        {unknown || unsealed ? "执行结果待核实" : runStates[r.run_state]} · 第{" "}
+        {r.task_round} 轮{" "}
         <span className="badge">
           {current ? "对应当前尝试" : "未匹配当前尝试"}
         </span>
       </h3>
+      {hint && <Hint kind={hint} />}
       <dl>
         <dt>运行标识</dt>
         <dd>
@@ -300,8 +403,15 @@ function RunObservation({ run: r, current }: { run: Run; current: boolean }) {
         <dd>
           {r.termination_confirmed ? "已确认" : "未确认"} · 未决效果{" "}
           {r.unresolved_effects} 项
-          {needsReview && <strong> · 需核对原执行，请勿重派</strong>}
         </dd>
+        {r.input_snapshot_digest && (
+          <>
+            <dt>固定输入摘要</dt>
+            <dd>
+              <code>{r.input_snapshot_digest}</code>
+            </dd>
+          </>
+        )}
         <dt>用量 / 预算</dt>
         <dd>
           模型调用 {u.model_calls} / {b.model_calls} 次 · 工具 {u.tool_calls} /{" "}
@@ -325,6 +435,10 @@ function RunObservation({ run: r, current }: { run: Run; current: boolean }) {
           )}
         </dd>
       </dl>
+      <details>
+        <summary>查原运行（只读）</summary>
+        <code>lantai run show --id {r.run_id}</code>
+      </details>
     </li>
   );
 }
@@ -381,9 +495,27 @@ export function RunnerResults({
               page.receipt_status === "matched" ? (
               "已过期或与当前任务不符"
             ) : (
-              "未观察到本人可见的回执"
+              "未观察到本人可见的回执，可能缺失或不可见"
             )}
           </p>
+          <details>
+            <summary>核对原记录（只读）</summary>
+            <p>
+              在已配置服务地址和本人会话的终端中查询，按原尝试标识核对。独立 Job
+              需另查原编号，不能从任务推断关联。
+            </p>
+            <code>lantai task attempts --id {t.task_id}</code>
+            {matched && (
+              <code>lantai operation --id {page.submit_operation_id}</code>
+            )}
+            <code>lantai job list --project {project} --limit 20</code>
+            <code>lantai job show --id "$JOB_ID"</code>
+            <p>
+              仅在原文稿 Runner 所在设备上，将 ORIGINAL_STATE
+              指向原私有状态目录。
+            </p>
+            <code>lantai runner status --state "$ORIGINAL_STATE"</code>
+          </details>
         </div>
         <h3>服务端运行记录</h3>
         <p>
@@ -395,6 +527,8 @@ export function RunnerResults({
               <RunObservation
                 key={r.run_id}
                 run={r}
+                task={t}
+                matched={matched}
                 current={
                   !!t.attempt_id &&
                   r.attempt_id === t.attempt_id &&

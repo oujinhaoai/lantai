@@ -1748,6 +1748,36 @@ func (e RunnerQueueSchema) Valid() bool {
 	}
 }
 
+// Defines values for RunnerRunHandoff.
+const (
+	RunnerRunHandoffAttemptExpired        RunnerRunHandoff = "attempt_expired"
+	RunnerRunHandoffAwaitingAuthorization RunnerRunHandoff = "awaiting_authorization"
+	RunnerRunHandoffExecutionUnknown      RunnerRunHandoff = "execution_unknown"
+	RunnerRunHandoffInputExpired          RunnerRunHandoff = "input_expired"
+	RunnerRunHandoffInputRequired         RunnerRunHandoff = "input_required"
+	RunnerRunHandoffVerifyArtifacts       RunnerRunHandoff = "verify_artifacts"
+)
+
+// Valid indicates whether the value is a known member of the RunnerRunHandoff enum.
+func (e RunnerRunHandoff) Valid() bool {
+	switch e {
+	case RunnerRunHandoffAttemptExpired:
+		return true
+	case RunnerRunHandoffAwaitingAuthorization:
+		return true
+	case RunnerRunHandoffExecutionUnknown:
+		return true
+	case RunnerRunHandoffInputExpired:
+		return true
+	case RunnerRunHandoffInputRequired:
+		return true
+	case RunnerRunHandoffVerifyArtifacts:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RunnerStatusReceiptStatus.
 const (
 	RunnerStatusReceiptStatusMatched    RunnerStatusReceiptStatus = "matched"
@@ -6752,7 +6782,13 @@ type RunnerRun struct {
 	AttemptId    *Ulid                                  `json:"attempt_id,omitempty"`
 	BudgetLimits LantaiAgentExecutionDefsV1BudgetLimits `json:"budget_limits"`
 	Checkpoints  int                                    `json:"checkpoints"`
-	HumanInputs  int                                    `json:"human_inputs"`
+
+	// Handoff 仅为当前读取时可证明的接手提示。未决执行禁止推断成失败或自动重派。缺失不证明无需核对。
+	Handoff     *RunnerRunHandoff `json:"handoff,omitempty"`
+	HumanInputs int               `json:"human_inputs"`
+
+	// InputSnapshotDigest 带算法前缀的摘要，用于 *_digest 与 request_hash 字段。
+	InputSnapshotDigest *Digest `json:"input_snapshot_digest,omitempty"`
 
 	// ResultDigest 带算法前缀的摘要，用于 *_digest 与 request_hash 字段。
 	ResultDigest *Digest `json:"result_digest,omitempty"`
@@ -6770,6 +6806,9 @@ type RunnerRun struct {
 	TerminationConfirmed bool                                  `json:"termination_confirmed"`
 	UnresolvedEffects    int                                   `json:"unresolved_effects"`
 }
+
+// RunnerRunHandoff 仅为当前读取时可证明的接手提示。未决执行禁止推断成失败或自动重派。缺失不证明无需核对。
+type RunnerRunHandoff string
 
 // RunnerStatus defines model for RunnerStatus.
 type RunnerStatus struct {

@@ -37,6 +37,15 @@ go test -race ./internal/application ./internal/operations ./cmd/lantai \
 
 ### 完整包发布与下载安全
 
+用合成数据验证在线准入与冷恢复，可以从仓库根目录运行以下测试。管理测试通过实际 HTTP 路由在进程内完成管理员确认、模拟拒绝、同操作重试、下载、逐字节及 SHA-256 核对。断开原数据根和备份根后，仅从下载文件恢复至空目录，验证新管理员、隔离演练就绪、正式恢复门闩和原件摘要。浏览器真实落盘和外部挂载另验。
+
+```sh
+go test -race -count=1 -v ./internal/operations ./internal/application \
+  -run '^Test(RecoveryPublicationProbe|BackupPublication|BackupManagementHTTPDownloadColdRestore|OnlineBackupResumesVerifiedPackageStage|OnlineBackupRealSnapshotAndResumeAfterRestartJournal|RecoveryPackageCanonicalStageResume)'
+```
+
+在目标 Linux 环境应以实际服务账户、容器挂载视图和独立合成目录重复验证。检查新目标发布、冲突不覆盖、文件和目录同步、故障清理、只读轮询、计划保存与到期重检，以及已核验临时包的同点续传。拒绝新任务时业务仍就绪，无新任务、pin 或快照。按[部署流程](../online-backup.md#完整包下载与新目标恢复)另存下载包并在断开源卷的隔离目标恢复。交叉编译不能替代该验证。
+
 ```sh
 go test -race -count=1 ./internal/operations ./internal/application \
   -run '^(TestRecovery(Export|Publication|Publish|Existing)|TestBackup(PackageExport|DoesNotComplete)|TestRecoveryPackageHTTPDownload)'

@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/oujinhaoai/lantai/internal/backupmgmt"
 	"github.com/oujinhaoai/lantai/internal/contract/ids"
 )
 
@@ -69,6 +70,8 @@ func (b *BackupControl) Handler() http.Handler {
 			switch {
 			case errors.Is(err, ErrBackupBusy):
 				status = http.StatusConflict
+			case errors.Is(err, backupmgmt.ErrUnavailable):
+				status = http.StatusServiceUnavailable
 			case errors.Is(err, os.ErrNotExist):
 				status = http.StatusNotFound
 			default:

@@ -279,12 +279,21 @@ func TestOnlineBackupRealSnapshotAndResumeAfterRestartJournal(t *testing.T) {
 	if err != nil || recovered.State != "interrupted" {
 		t.Fatal(recovered, err)
 	}
+	// An installed final needs verification and directory sync, not another
+	// rename. A failure probing a new job must not prevent reconciliation.
+	b2.testPublicationFault = func(string) error { return operations.ErrRecoveryPublishUnsupported }
+	if _, err = b2.Start(BackupRequest{}); err == nil {
+		t.Fatal("fresh job skipped publication check")
+	}
 	if _, err = b2.Start(BackupRequest{Resume: j.ID}); err != nil {
 		t.Fatal(err)
 	}
 	got = waitBackup(t, b2, string(j.ID))
 	if got.State != "complete" || got.BackupID != m.BackupID {
 		t.Fatal(got)
+	}
+	if view, err := b2.Overview(); err != nil || view.Availability.Error != "backup_publish_unsupported" {
+		t.Fatal("verifying an installed package incorrectly cleared publication diagnostics", view, err)
 	}
 }
 
@@ -625,12 +634,37 @@ func TestOnlineBackupResumesVerifiedPackageStage(t *testing.T) {
 		t.Fatalf("wrong failure receipt: %+v", first)
 	}
 	dest := filepath.Join(b.root, string(started.ID))
+	record := filepath.Join(b.journalDir(), string(started.ID)+".json")
+	before, err := os.ReadFile(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stage, err := os.Stat(temp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	probes := 0
+	b.testPublicationFault = func(dir string) error {
+		if dir != dest {
+			t.Fatal("wrong resume directory")
+		}
+		probes++
+		return operations.ErrRecoveryPublishUnsupported
+	}
+	if _, err = b.Trigger(BackupRequest{Resume: started.ID}, "resume-stage"); err == nil || err.Error() != "backup_publish_unsupported" {
+		t.Fatal("unsupported resume admitted", err)
+	}
+	after, err := os.ReadFile(record)
+	if err != nil || !bytes.Equal(before, after) || !a.Ready() {
+		t.Fatal("failed resume changed the original job", err)
+	}
 	stat, err := operations.InspectBackupPackage(t.Context(), dest)
-	if err != nil || stat.FinalState != "missing" || stat.TemporaryVerifiedPointCount != 1 {
+	if err != nil || probes != 1 || stat.FinalState != "missing" || stat.TemporaryVerifiedPointCount != 1 {
 		t.Fatalf("wrong staging status: %+v %v", stat, err)
 	}
+	b.testPublicationFault = nil
 	b.run = a.Backup
-	resumed, err := b.Start(BackupRequest{Resume: started.ID})
+	resumed, err := b.Trigger(BackupRequest{Resume: started.ID}, "resume-stage")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -640,5 +674,8 @@ func TestOnlineBackupResumesVerifiedPackageStage(t *testing.T) {
 	}
 	if _, err = os.Stat(temp); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("published temporary still exists")
+	}
+	if final, err := os.Stat(operations.RecoveryPackagePath(dest)); err != nil || !os.SameFile(stage, final) {
+		t.Fatal("resume did not publish the original staged inode", err)
 	}
 }

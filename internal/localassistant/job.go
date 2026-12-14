@@ -338,12 +338,12 @@ func (p *prepared) validateInput() error {
 		}
 	case "import.plan":
 		var in client.ImportInput
-		if strict(p.input, &in) != nil || in.Schema != client.ImportInputSchema {
+		if strict(p.input, &in) != nil || in.Schema != client.ImportInputSchema || in.Card != nil {
 			return invalid("import input is invalid")
 		}
 	case "import.apply", "import.verify":
 		var in client.ImportPlan
-		if strict(p.input, &in) != nil || in.Schema != client.ImportPlanSchema || in.SourceRoot != p.directory {
+		if strict(p.input, &in) != nil || in.Schema != client.ImportPlanSchema || in.Input.Card != nil || in.SourceRoot != p.directory {
 			return invalid("import plan must bind the selected source directory")
 		}
 		if p.job.Action == "import.verify" {

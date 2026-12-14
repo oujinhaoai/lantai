@@ -16,6 +16,8 @@ HTTP Host 必须为 `lantai-backup`，`X-Lantai-Instance` 必须匹配实例 ID�
 
 创建请求仅允许 `resume`（已有在线任务 ID）、`drain_seconds`（默认 120，1–3600）、`timeout_seconds`（默认 7200，1–86400，须不小于排空期限）。严格拒绝未知字段、额外 JSON、目标路径和密钥。并发触发返回 `409`，不排队。请求最大 1024 字节。
 
+`POST /backup` 与管理 API 共用[发布检查](backup-management.md#发布检查)。新任务在以下互斥流程之前检查实际私有任务目录。准入失败返回 `503` 与 `{"error":"backup_publish_unsupported"}` 等固定简码，不回显系统路径。此时没有新任务，已有任务的尝试次数、错误与证据不变。查询和取消不写探针。
+
 响应字段：`id`、`backup_id`（形成备份后）、`state`、`error`（稳定简码）、`capture_started`、`created_at`、`updated_at`。在线任务 ID 用于查询/续传，`backup_id` 属于原有备份协议，两者不能混用。状态为 `draining → backing_up → complete`，或 `failed/cancelled/interrupted`。`cancelling` 仅表示已请求停止，仍持有互斥保护。`error` 当前包括 `timeout`、`cancelled`、`backup_failed`、`journal_write_failed`、`process_interrupted`。
 
 ## 互斥、取消与恢复
@@ -31,7 +33,7 @@ HTTP 创建请求/CLI 断开不取消 core 任务。取消接口、总期限及 
 
 ## 目标与密钥
 
-root 必须预先存在、无符号链接别名、与数据根和密钥根互不包含。`.lantai-backup-root` 是预先配置的普通文件，内容须匹配配置的卷身份；core 不创建根目录/身份标记。每次触发检查身份、目录 inode、可写和 fsync，新捕获及复制中的任务按捕获范围字节的三倍加 `min_free_bytes` 预检容量，已完成快照的同点续传按[恢复包规则](../docs/recovery-package.md#已完成快照但完整包未发布诊断和同点续传)复验。目标为 root 下自动生成的任务 ID 子目录。`create_host_path:false` 加身份标记避免常见的缺盘落回系统目录，但无法替代设备管理员确认真实挂载来源；错误地复制身份标记仍可能指向错误设备。
+root 必须预先存在、无符号链接别名、与数据根和密钥根互不包含。`.lantai-backup-root` 是预先配置的普通文件，内容须匹配配置的卷身份。core 不创建根目录或身份标记。新发布检查身份、目录 inode、文件与目录刷盘及同目录无覆盖重命名。新捕获及复制中的任务按捕获范围字节的三倍加 `min_free_bytes` 预检容量，已完成快照的同点续传按[恢复包规则](../docs/recovery-package.md#已完成快照但完整包未发布诊断和同点续传)复验。目标为 root 下自动生成的任务 ID 子目录。`create_host_path:false` 加身份标记避免常见的缺盘落回系统目录，但无法替代设备管理员确认真实挂载来源。错误地复制身份标记仍可能指向错误设备。
 
 内层快照排除密钥、socket、锁、索引库及其他备份。自包含的 `recovery.lantai` 包含敏感恢复材料，须私密保管。容量预检不会预留磁盘空间。其他进程抢占空间、热拔盘和 I/O 错误仍可能导致失败。
 

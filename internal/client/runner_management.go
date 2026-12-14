@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"time"
 
 	ax "github.com/oujinhaoai/lantai/internal/agent_execution"
 	ae "github.com/oujinhaoai/lantai/internal/contract/agentexec"
@@ -103,6 +104,10 @@ func (c *Client) RunnerNodes(ctx context.Context, project, after ids.ID, limit i
 }
 
 type RunnerStatus struct {
+	ReceiptStatus        string                `json:"receipt_status,omitempty"`
+	SubmitOperationID    ids.ID                `json:"submit_operation_id,omitempty"`
+	Handoff              string                `json:"handoff,omitempty"`
+	InputDigest          digest.Digest         `json:"input_snapshot_digest,omitempty"`
 	Schema               string                `json:"schema"`
 	ProjectID            ids.ID                `json:"project_id"`
 	TaskID               ids.ID                `json:"task_id"`
@@ -167,7 +172,7 @@ func (c *Client) InspectTextRunner(ctx context.Context, dir string) (RunnerStatu
 	if err = r.Decode(&v); err != nil {
 		return out, err
 	}
-	if v.Task.ID != j.Claim.TaskID || v.Task.ProjectID != j.Claim.ProjectID || v.Seat.ID != j.Claim.SeatID || v.Seat.TaskID != v.Task.ID {
+	if _, err := runnerview.Task(v, j.Claim.ProjectID, j.Claim.TaskID, 1); err != nil || v.Seat.ID != j.Claim.SeatID || j.Start.Input.Validate() != nil {
 		return out, runnerInvalid("current task binding differs")
 	}
 	out.ProjectID, out.TaskID, out.TaskRevision, out.TaskState, out.SeatState = v.Task.ProjectID, v.Task.ID, v.Task.Revision, string(v.Task.State), string(v.Seat.State)
@@ -182,8 +187,9 @@ func (c *Client) InspectTextRunner(ctx context.Context, dir string) (RunnerStatu
 		out.ServerAttemptID = v.Attempt.ID
 		out.UnresolvedEffects = v.Attempt.Reconciliation.UnresolvedEffects
 	}
-	if j.Phase == "dispatched" || j.Pending != nil || out.UnresolvedEffects > 0 {
+	if j.Phase == "dispatched" || j.Pending != nil || out.UnresolvedEffects > 0 || v.Task.State == "reconciling" || v.Seat.State == "reconciling" {
 		out.Guidance = "reconciliation_required_no_automatic_redispatch"
+		out.Handoff = "execution_unknown"
 	}
 	var run ax.Record
 	r, err = c.Do(ctx, http.MethodGet, "/api/v1/task-runs/"+string(out.RunID), nil, Options{})
@@ -197,11 +203,17 @@ func (c *Client) InspectTextRunner(ctx context.Context, dir string) (RunnerStatu
 	if err = r.Decode(&run); err != nil {
 		return out, err
 	}
-	observed, err := runnerview.Observe(run, v, out.RunID)
+	// Check local evidence without relying on workstation clock skew. Only
+	// the server status view below can confirm deadlines and receipt TTL.
+	observed, err := runnerview.Observe(run, v, out.RunID, time.Time{})
 	if err != nil {
 		return out, err
 	}
 	out.RunVisibility = "observed"
+	if observed.InputDigest != j.Start.Input.Digest {
+		return RunnerStatus{}, runnerInvalid("original runner input differs from observed run")
+	}
+	out.InputDigest = observed.InputDigest
 	out.RunState = observed.RunState
 	out.PlanDigest = j.PlanDigest
 	out.ResultDigest = observed.ResultDigest
@@ -212,14 +224,77 @@ func (c *Client) InspectTextRunner(ctx context.Context, dir string) (RunnerStatu
 	out.UnresolvedEffects = max(out.UnresolvedEffects, observed.UnresolvedEffects)
 	out.Checkpoints = observed.Checkpoints
 	out.HumanInputs = observed.HumanInputs
-	if out.UnresolvedEffects > 0 || run.Run.State == execution.RunNeedsReconciliation || out.PendingCommand || j.Phase == "dispatched" {
+	if out.Handoff == "execution_unknown" || observed.Handoff == "execution_unknown" || run.Run.State == execution.RunNeedsReconciliation {
+		out.Handoff = "execution_unknown"
 		out.Guidance = "reconciliation_required_no_automatic_redispatch"
-	} else if v.Task.State == "submitted" {
-		out.Guidance = "await_human_review"
-	} else if j.Phase == "checkpointed" {
+		return out, nil
+	}
+	if j.Phase == "checkpointed" && run.Run.State == execution.RunPaused && observed.AttemptID == out.LocalAttemptID && observed.TerminationConfirmed {
 		out.Guidance = "operator_review_original_checkpoint_and_budget"
-	} else if j.Phase == "success-progress" || j.Phase == "push" || j.Phase == "candidate" || j.Phase == "seal" || j.Phase == "submit" {
-		out.Guidance = "continue_original_state_no_model_redispatch"
+		return out, nil
+	}
+	if !out.LocalAttemptID.Valid() || observed.AttemptID != out.LocalAttemptID || out.ServerAttemptID != out.LocalAttemptID ||
+		v.Meta.Round != observed.TaskRound || v.Task.Input.Digest != observed.InputDigest {
+		return out, nil
+	}
+	if v.Task.State == "claimed" || v.Task.State == "submitted" {
+		if err := c.runnerHandoff(ctx, &out, observed, v, j, run); err != nil {
+			return RunnerStatus{}, err
+		}
 	}
 	return out, nil
+}
+
+// Reuse the same authorized summary as the browser. Never select a different
+// run merely because it was returned first or in the current page.
+func (c *Client) runnerHandoff(ctx context.Context, out *RunnerStatus, observed runnerview.Run, v tasks.View, j textRunnerJournal, run ax.Record) error {
+	out.ReceiptStatus = "unobserved"
+	q := url.Values{"project_id": {string(out.ProjectID)}, "task_id": {string(out.TaskID)}, "limit": {fmt.Sprint(runnerview.Limit)}}
+	r, err := c.Do(ctx, http.MethodGet, "/api/v1/runner/status?"+q.Encode(), nil, Options{})
+	if err != nil {
+		var api *APIError
+		if errors.As(err, &api) && api.Body.Code == errcode.NotFound {
+			return nil
+		}
+		return err
+	}
+	var page runnerview.StatusPage
+	if err = r.Decode(&page); err != nil {
+		return err
+	}
+	expected, err := runnerview.Task(v, out.ProjectID, out.TaskID, out.TaskRevision)
+	if err != nil || page.ProjectID != out.ProjectID || page.Task != expected || page.TaskRound != observed.TaskRound ||
+		len(page.Items) > runnerview.Limit {
+		return runnerInvalid("task changed during inspection")
+	}
+	if page.ReceiptStatus == "stale" {
+		out.ReceiptStatus = "stale"
+	}
+	for _, row := range page.Items {
+		if row.ID != out.RunID {
+			continue
+		}
+		if row.Revision != observed.Revision || row.AttemptID != observed.AttemptID || row.TaskRound != observed.TaskRound ||
+			row.RunState != observed.RunState || row.ResultDigest != observed.ResultDigest || row.InputDigest != observed.InputDigest {
+			return runnerInvalid("original run changed during inspection")
+		}
+		if v.Task.State == "submitted" {
+			if page.ReceiptStatus != "matched" || j.Phase != "submitted" || !j.Submit.OperationID.Valid() ||
+				j.Submit.OperationID != page.SubmitOperationID || j.Submit.OperationID != v.Meta.SubmitOperationID ||
+				j.Submit.Revision != v.Task.Revision || j.Run.Result == nil || j.Run.Result.ResultDigest != observed.ResultDigest ||
+				run.CandidateRefs[j.CandidateID] != j.Version.Ref || len(v.Task.OutputRefs) != 1 || v.Task.OutputRefs[0] != j.Version.Ref {
+				return nil
+			}
+			out.ReceiptStatus, out.SubmitOperationID, out.Guidance = "matched", page.SubmitOperationID, "await_human_review"
+		}
+		if row.Handoff == observed.Handoff || row.Handoff == "attempt_expired" || row.Handoff == "input_expired" {
+			out.Handoff = row.Handoff
+		}
+		if v.Task.State == "claimed" && row.Handoff == "" && run.Run.State == execution.RunRunning &&
+			(j.Phase == "success-progress" || j.Phase == "push" || j.Phase == "candidate" || j.Phase == "seal" || j.Phase == "submit") {
+			out.Guidance = "continue_original_state_no_model_redispatch"
+		}
+		break
+	}
+	return nil
 }

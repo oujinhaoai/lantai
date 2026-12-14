@@ -44,6 +44,8 @@ plan 不创建工作目录；pull 重查清单和目标后才下载。相同内�
 
 ## 显式批次入藏与验证
 
+macOS 和 Linux 的 [SD 卡模式](asset-import.md#sd-卡逐文件入藏)可用 `card` 选择整棵有界照片与录音目录，生成逐文件计划。执行需传入独立审阅的 `--approved-digest`。下文介绍手写选择。
+
 输入 schema 为 `lantai.asset-import-input/v1`，`assets` 每项含 `key`、相对于源根的 `directory`、`classification`（final/intermediate/unknown）及原 `push`。只上传显式 `push.content.files`；`excluded` 用安全相对路径和原因记录排除，其他发现项列入 plan 的 `uncovered`，不会自动选入。分组、文件角色、来源和 rights 由操作者判断，不按扩展名或历史版本字符串猜测身份。
 
 ```sh
