@@ -20,6 +20,7 @@ func (b *BackupControl) OpenPackage(ctx context.Context, id ids.ID, expected str
 	b.mu.Lock()
 	j, ok := b.jobs[id]
 	active := b.active != ""
+	pinned := b.rootInfo != nil
 	b.mu.Unlock()
 	if !ok || !id.Valid() {
 		return nil, zero, backupmgmt.ErrNotFound
@@ -29,6 +30,9 @@ func (b *BackupControl) OpenPackage(ctx context.Context, id ids.ID, expected str
 	}
 	if j.State != "complete" || j.Package == nil || expected != j.Package.SHA256 {
 		return nil, zero, backupmgmt.ErrInvalid
+	}
+	if !pinned {
+		return nil, zero, backupmgmt.ErrUnavailable
 	}
 	if err := b.checkDestination(); err != nil {
 		return nil, zero, backupmgmt.ErrUnavailable

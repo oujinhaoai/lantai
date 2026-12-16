@@ -1,6 +1,8 @@
 # Optional, configured once when deploying a build containing backup-online.
-# The source must already exist on the intended external filesystem. Provision
-# its .lantai-backup-root marker and permissions before starting core.
+# Use an existing private directory on independently retained storage. The core
+# UID must be able to fsync files and directories and atomically rename without
+# replacement on this exact mount. Provision .lantai-backup-root first.
+# See docs/online-backup.md for setup, verification and independent export.
 services:
   core:
     environment:

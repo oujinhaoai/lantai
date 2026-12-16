@@ -138,6 +138,107 @@ test("runner preserves failed, interrupted, checkpointed and recovered observati
   assert.match(resumed, /对应当前尝试/);
 });
 
+test("handoff needs current, bound evidence and displays only read commands", () => {
+  const digest = "sha256:" + "7".repeat(64);
+  const candidate = {
+    ...run,
+    input_snapshot_digest: digest,
+    handoff: "verify_artifacts",
+  };
+  const evidence = render({ ...status, items: [candidate] });
+  for (const label of [
+    "产物待核验",
+    digest,
+    "lantai task attempts --id " + task.task_id,
+    "lantai run show --id " + run.run_id,
+    "lantai operation --id " + status.submit_operation_id,
+    "lantai job show --id",
+    "lantai job list --project " + project,
+    "lantai runner status --state",
+  ])
+    assert.ok(evidence.includes(label), label);
+  assert.doesNotMatch(
+    evidence,
+    /<button|<form|<input|idempotency|job run|job retry|task claim|runner execute/,
+  );
+  for (const receipt_status of ["unobserved", "stale"]) {
+    const hidden = render({ ...status, receipt_status, items: [candidate] });
+    assert.doesNotMatch(hidden, /产物待核验|lantai operation/);
+    assert.ok(!hidden.includes(status.submit_operation_id));
+  }
+  const active = {
+    ...status,
+    receipt_status: "unobserved",
+    submit_operation_id: undefined,
+    task: {
+      ...task,
+      state: "claimed",
+      seat_state: "claimed",
+      attempt_state: "active",
+      selection: "not_open",
+    },
+  };
+  const waiting = {
+    ...candidate,
+    run_state: "waiting_input",
+    result_digest: undefined,
+    human_inputs: 1,
+    handoff: "awaiting_authorization",
+    question: "private-question",
+  };
+  for (const [handoff, label] of [
+    ["awaiting_authorization", "等待授权"],
+    ["input_required", "输入欠缺"],
+    ["input_expired", "输入请求已过期"],
+    ["attempt_expired", "尝试租约已过期"],
+  ]) {
+    const text = render({ ...active, items: [{ ...waiting, handoff }] });
+    assert.ok(text.includes(label));
+    assert.doesNotMatch(text, /private-question|产物待核验|执行未知/);
+  }
+  for (const changed of [
+    { attempt_id: run.run_id },
+    { task_round: 2 },
+    { input_snapshot_digest: undefined },
+    { handoff: undefined },
+    { human_inputs: 0 },
+    { checkpoints: 0 },
+    { termination_confirmed: false },
+    { run_state: "paused" },
+  ]) {
+    assert.doesNotMatch(
+      render({ ...active, items: [{ ...waiting, ...changed }] }),
+      /等待授权|输入欠缺/,
+    );
+  }
+  for (const changed of [
+    { unresolved_effects: 1 },
+    { handoff: "execution_unknown" },
+    { run_state: "failed", termination_confirmed: false },
+  ]) {
+    const text = render({ ...active, items: [{ ...waiting, ...changed }] });
+    assert.match(text, /执行未知/);
+    assert.doesNotMatch(text, /等待授权|输入欠缺|执行失败/);
+  }
+  assert.match(
+    render({
+      ...active,
+      task: { ...active.task, unresolved_effects: 1 },
+      items: [],
+    }),
+    /执行未知/,
+  );
+  for (const changed of [
+    { handoff: "grant" },
+    { input_snapshot_digest: "bad" },
+  ]) {
+    assert.match(
+      render({ ...active, items: [{ ...waiting, ...changed }] }),
+      /role="alert"/,
+    );
+  }
+});
+
 test("preview stays bounded, rejects duplicate, mismatched and non-advancing pages", () => {
   const candidate = {
     ...task,

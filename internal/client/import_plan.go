@@ -19,6 +19,8 @@ import (
 
 	"github.com/oujinhaoai/lantai/internal/catalog/manifest"
 	"github.com/oujinhaoai/lantai/internal/catalog/pathrule"
+	"github.com/oujinhaoai/lantai/internal/contract/canonjson"
+	"github.com/oujinhaoai/lantai/internal/contract/errcode"
 )
 
 const (
@@ -34,14 +36,17 @@ const (
 // allowed); Push uses the existing upload/commit document without new semantics.
 type ImportInput struct {
 	Schema   string            `json:"schema"`
+	Card     *CardSelection    `json:"card,omitempty"`
 	Assets   []ImportAsset     `json:"assets"`
 	Excluded []ImportExclusion `json:"excluded,omitempty"`
 }
 type ImportAsset struct {
-	Key            string    `json:"key"`
-	Directory      string    `json:"directory"`
-	Classification string    `json:"classification"`
-	Push           PushInput `json:"push"`
+	Key            string      `json:"key"`
+	Source         *CardSource `json:"source,omitempty"`
+	SourceIdentity string      `json:"source_identity,omitempty"`
+	Directory      string      `json:"directory"`
+	Classification string      `json:"classification"`
+	Push           PushInput   `json:"push"`
 }
 type ImportExclusion struct {
 	Path   string `json:"path"`
@@ -81,12 +86,21 @@ func (p *ImportPlan) UnmarshalJSON(b []byte) error {
 	if err := importStrictJSON(b, &value); err != nil {
 		return err
 	}
+	if value.Input.Card != nil {
+		// encoding/json also accepts case-insensitive keys and nulls in
+		// place of scalars. Reject ambiguous documents before reviewing them.
+		actual, err := canonjson.Canonicalize(b)
+		expected, encodeErr := canonjson.CanonicalizeValue(value)
+		if err != nil || encodeErr != nil || !bytes.Equal(actual, expected) {
+			return errors.New("client: ambiguous or incomplete card plan")
+		}
+	}
 	*p = ImportPlan(value)
 	return nil
 }
 func importStrictJSON(b []byte, target any) error {
-	if int64(len(b)) > MaxJSONBytes {
-		return errors.New("client: import JSON exceeds local document limit")
+	if int64(len(b)) > MaxJSONBytes || canonjson.Validate(b) != nil {
+		return errors.New("client: import JSON is invalid, ambiguous or exceeds local document limit")
 	}
 	d := json.NewDecoder(bytes.NewReader(b))
 	d.DisallowUnknownFields()
@@ -103,6 +117,12 @@ func importStrictJSON(b []byte, target any) error {
 // reports unselected entries without reading their payloads or following links.
 func PrepareImport(ctx context.Context, input ImportInput, sourceRoot string) (ImportPlan, error) {
 	var p ImportPlan
+	if input.Card != nil {
+		if input.Schema != ImportInputSchema || len(input.Assets) != 0 || len(input.Excluded) != 0 {
+			return p, errors.New("client: card mode requires only schema and an explicit card selection")
+		}
+		return prepareCard(ctx, *input.Card, sourceRoot)
+	}
 	if input.Schema != ImportInputSchema || len(input.Assets) == 0 || len(input.Assets) > MaxImportAssets {
 		return p, errors.New("client: invalid import schema or asset count")
 	}
@@ -130,6 +150,9 @@ func PrepareImport(ctx context.Context, input ImportInput, sourceRoot string) (I
 	selected := map[string]bool{}
 	totalSelected := 0
 	for _, a := range input.Assets {
+		if a.Source != nil || a.SourceIdentity != "" {
+			return ImportPlan{}, errors.New("client: occurrence fields are reserved for generated card plans")
+		}
 		if len(a.Push.Content.Files) > MaxImportFiles-totalSelected {
 			return ImportPlan{}, errors.New("client: import selected file limit exceeded")
 		}
@@ -308,14 +331,20 @@ func ValidateImportPlan(ctx context.Context, plan ImportPlan, sourceRoot string)
 	}
 	digest, err := importPlanDigest(plan)
 	if err != nil || digest != plan.Digest {
-		return errors.New("client: import plan digest mismatch")
+		return errcode.New(errcode.HashMismatch, "client: import plan digest mismatch")
 	}
-	fresh, err := PrepareImport(ctx, plan.Input, sourceRoot)
+	input := plan.Input
+	if input.Card != nil {
+		// Rebuild the entire selection, including occurrence keys, pairs, rights
+		// and the only allowed Push shape. Never execute supplied overrides.
+		input.Assets = nil
+	}
+	fresh, err := PrepareImport(ctx, input, sourceRoot)
 	if err != nil {
 		return err
 	}
 	if fresh.Digest != plan.Digest {
-		return errors.New("client: import source or plan changed; review a new plan")
+		return errcode.New(errcode.HashMismatch, "client: import source or plan changed; review a new plan")
 	}
 	return nil
 }

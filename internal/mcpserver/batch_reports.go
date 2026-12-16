@@ -159,9 +159,16 @@ func batchReportRows(raw []byte, section, key string) ([]any, map[string]any, er
 			return nil, nil, err
 		}
 		meta["plan_digest"], meta["planned"] = plan.Digest, len(plan.Input.Assets)
+		if card := plan.Input.Card; card != nil {
+			meta["batch_id"], meta["project_id"] = card.BatchID, card.ProjectID
+		}
 		if section == "rows" && key == "" {
 			for _, a := range plan.Input.Assets {
-				rows = append(rows, map[string]any{"key": a.Key, "classification": a.Classification, "project_id": a.Push.ProjectID, "asset_id": a.Push.AssetID, "base_version_id": a.Push.BaseVersionID, "asset_type": a.Push.Content.AssetType, "files": len(a.Push.Content.Files)})
+				row := map[string]any{"key": a.Key, "classification": a.Classification, "project_id": a.Push.ProjectID, "asset_id": a.Push.AssetID, "base_version_id": a.Push.BaseVersionID, "asset_type": a.Push.Content.AssetType, "files": len(a.Push.Content.Files)}
+				if a.Source != nil {
+					row["source"] = a.Source
+				}
+				rows = append(rows, row)
 			}
 		} else if section == "files" {
 			found := false
@@ -189,6 +196,9 @@ func batchReportRows(raw []byte, section, key string) ([]any, map[string]any, er
 			return nil, nil, err
 		}
 		meta["plan_digest"], meta["complete"], meta["current_remote_verified"], meta["completion_basis"] = report.PlanDigest, report.Complete, report.CurrentRemoteVerified, report.CompletionBasis
+		if report.BatchID != "" {
+			meta["batch_id"], meta["project_id"] = report.BatchID, report.ProjectID
+		}
 		for _, r := range report.Results {
 			rows = append(rows, r)
 		}
@@ -199,6 +209,9 @@ func batchReportRows(raw []byte, section, key string) ([]any, map[string]any, er
 		var report client.ImportVerifyReport
 		if err := json.Unmarshal(raw, &report); err != nil {
 			return nil, nil, err
+		}
+		if report.BatchID != "" {
+			meta["batch_id"], meta["project_id"] = report.BatchID, report.ProjectID
 		}
 		meta["plan_digest"], meta["complete"], meta["current_remote_verified"], meta["completion_basis"] = report.PlanDigest, report.Complete, report.CurrentRemoteVerified, report.CompletionBasis
 		for _, r := range report.Results {

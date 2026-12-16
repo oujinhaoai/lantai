@@ -77,7 +77,10 @@ type BackupOptions struct {
 	// is the application owner's deep domain integrity check.
 	Check            func(context.Context) error
 	CheckDestination func(context.Context) error
-	Watermarks       func(context.Context) (map[string]int64, error)
+	// CheckResetDestination lets the online controller pin the successor of
+	// a validated interrupted capture, before writing its first manifest.
+	CheckResetDestination func(context.Context) error
+	Watermarks            func(context.Context) (map[string]int64, error)
 	// Fault is internal test-only injection after durable protocol boundaries.
 	fault func(string) error
 }
@@ -828,6 +831,11 @@ func (i *Instance) resumeCapture(ctx context.Context, rec *backupRecord, opts Ba
 	if err := ensureEmptyDirectory(rec.Destination); err != nil {
 		entries, e := os.ReadDir(rec.Destination)
 		if e != nil || len(entries) != 1 || entries[0].Name() != "manifest.json" || validateResetCapture(rec.Destination, rec.Manifest) != nil {
+			return err
+		}
+	}
+	if opts.CheckResetDestination != nil {
+		if err := opts.CheckResetDestination(ctx); err != nil {
 			return err
 		}
 	}

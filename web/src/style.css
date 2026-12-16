@@ -1546,6 +1546,22 @@ select {
   color: var(--green);
   font-size: 12px;
 }
+.runner-hint {
+  border-left: 3px solid var(--green);
+  padding: 6px 12px;
+  background: #f3f7f4;
+}
+.runner-view summary {
+  color: var(--green);
+  cursor: pointer;
+  font-weight: 600;
+  margin-top: 12px;
+}
+.runner-view details code {
+  display: block;
+  margin: 4px 0;
+  user-select: all;
+}
 .runner-row {
   display: flex;
   flex-wrap: wrap;

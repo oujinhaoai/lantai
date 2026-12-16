@@ -331,7 +331,7 @@ func publishVerifiedRecovery(ctx context.Context, temp, target string, info Reco
 	}
 	// No overwrite or temporary second link on platforms with native support.
 	if err = disk.publish(temp, target); err != nil {
-		return zero, err
+		return zero, recoveryPublishError(err)
 	}
 	*stage = "directory_sync"
 	if err = disk.syncDir(filepath.Dir(target)); err != nil {

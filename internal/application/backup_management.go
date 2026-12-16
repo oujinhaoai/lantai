@@ -3,6 +3,7 @@ package application
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -285,9 +286,13 @@ func (b *BackupControl) availabilityLocked() backupmgmt.Availability {
 		return cached
 	}
 	current := b.inspectAvailabilityLocked()
+	if current.Available && b.publicationFailure != nil {
+		// Reading metadata cannot disprove an earlier publication failure.
+		// A new authorized attempt always performs its own live check.
+		return *b.publicationFailure
+	}
 	checked := b.now()
 	current.CheckedAt = &checked
-	b.lastAvailability = current
 	return current
 }
 
@@ -550,6 +555,20 @@ func (b *BackupControl) SaveSchedule(s backupmgmt.Schedule, key string) (backupm
 	if s.Revision != b.management.Schedule.Revision {
 		return s, backupmgmt.ErrRevisionConflict
 	}
+	if s.Enabled {
+		if b.active != "" {
+			return s, backupmgmt.ErrBusy
+		}
+		// A plan does not yet have a job directory. Use a disposable private
+		// sibling and repeat admission in the real directory at every due slot.
+		target, err := b.admitTargetLocked(".lantai-plan-"+rand.Text(), false, false)
+		if err != nil {
+			return s, err
+		}
+		if err = target.removeEmpty(); err != nil {
+			return s, b.publicationRefusalLocked(err)
+		}
+	}
 	requestDigest := scheduleHash(s)
 	prior := b.management
 	s.Revision = b.management.Schedule.Revision + 1
@@ -753,13 +772,14 @@ func (b *BackupControl) runScheduleLocked(now time.Time, restarting bool) {
 			event.State = "missed"
 		case b.active != "":
 			event.State = "skipped_busy"
-		case !b.availabilityLocked().Available:
-			event.State = "unavailable"
-			event.Error = b.availabilityLocked().Error
 		default:
 			j, err := b.startLocked(BackupRequest{DrainSeconds: s.DrainSeconds, TimeoutSeconds: s.TimeoutSeconds}, "", "schedule", date)
 			if err != nil {
 				event.State, event.Error = "unavailable", "backup_start_failed"
+				var refusal *backupmgmt.AdmissionError
+				if errors.As(err, &refusal) {
+					event.Error = refusal.Reason
+				}
 			} else {
 				event.State, event.JobID = "started", j.ID
 				b.reachTestBoundary("schedule.job_recorded", j)

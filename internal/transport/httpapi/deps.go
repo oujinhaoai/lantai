@@ -18,6 +18,7 @@ import (
 	"github.com/oujinhaoai/lantai/internal/catalog"
 	"github.com/oujinhaoai/lantai/internal/commands"
 	"github.com/oujinhaoai/lantai/internal/contract/authz"
+	"github.com/oujinhaoai/lantai/internal/contract/clock"
 	"github.com/oujinhaoai/lantai/internal/contract/ids"
 	"github.com/oujinhaoai/lantai/internal/identity"
 	"github.com/oujinhaoai/lantai/internal/identity/httpauth"
@@ -102,6 +103,7 @@ type Deps struct {
 }
 
 type Config struct {
+	Clock          clock.Clock
 	InstanceID     ids.ID
 	AllowedOrigins []string
 	// MaxJSONBytes defaults to 8 MiB; it never applies to the transfer plane.

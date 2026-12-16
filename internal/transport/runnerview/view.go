@@ -3,13 +3,16 @@
 package runnerview
 
 import (
+	"slices"
 	"time"
 
 	ax "github.com/oujinhaoai/lantai/internal/agent_execution"
 	ae "github.com/oujinhaoai/lantai/internal/contract/agentexec"
+	"github.com/oujinhaoai/lantai/internal/contract/clock"
 	dc "github.com/oujinhaoai/lantai/internal/contract/device"
 	"github.com/oujinhaoai/lantai/internal/contract/digest"
 	"github.com/oujinhaoai/lantai/internal/contract/errcode"
+	"github.com/oujinhaoai/lantai/internal/contract/execution"
 	"github.com/oujinhaoai/lantai/internal/contract/ids"
 	"github.com/oujinhaoai/lantai/internal/tasks"
 )
@@ -44,7 +47,8 @@ func TextTaskShape(v tasks.View) bool {
 }
 
 func queueSelection(v tasks.View) string {
-	if v.Meta.CancelRequested || (v.Attempt != nil && v.Attempt.Reconciliation.UnresolvedEffects > 0) {
+	if v.Meta.CancelRequested || v.Task.State == "reconciling" || v.Seat.State == "reconciling" ||
+		(v.Attempt != nil && (v.Attempt.State == "reconciling" || v.Attempt.Reconciliation.UnresolvedEffects > 0)) {
 		return "reconciliation_or_cancel_review"
 	}
 	if v.Task.State == "submitted" {
@@ -89,9 +93,22 @@ func Task(view tasks.View, project, id ids.ID, revision int64) (QueueItem, error
 	return row, nil
 }
 
+type StatusPage struct {
+	ProjectID         ids.ID    `json:"project_id"`
+	Task              QueueItem `json:"task"`
+	TaskRound         int       `json:"task_round"`
+	ReceiptStatus     string    `json:"receipt_status"`
+	SubmitOperationID ids.ID    `json:"submit_operation_id,omitempty"`
+	Items             []Run     `json:"items"`
+	Complete          bool      `json:"complete"`
+	NextCursor        ids.ID    `json:"next_cursor,omitempty"`
+}
+
 // Run contains only server observations. Older attempts remain distinct from
 // the attempt currently referenced by the seat.
 type Run struct {
+	Handoff              string          `json:"handoff,omitempty"`
+	InputDigest          digest.Digest   `json:"input_snapshot_digest,omitempty"`
 	ID                   ids.ID          `json:"run_id"`
 	Revision             int64           `json:"revision"`
 	TaskRound            int             `json:"task_round"`
@@ -106,13 +123,14 @@ type Run struct {
 	ResultDigest         digest.Digest   `json:"result_digest,omitempty"`
 }
 
-func Observe(record ax.Record, task tasks.View, id ids.ID) (Run, error) {
+func Observe(record ax.Record, task tasks.View, id ids.ID, now time.Time) (Run, error) {
 	r := record.Run
-	if r.ID != id || r.TaskID != task.Task.ID || record.ProjectID != task.Task.ProjectID || r.SeatID != task.Seat.ID {
+	if r.ID != id || r.TaskID != task.Task.ID || record.ProjectID != task.Task.ProjectID || r.SeatID != task.Seat.ID || r.Input.Validate() != nil {
 		return Run{}, errcode.New(errcode.SchemaInvalid, "current run binding differs")
 	}
 	out := Run{
-		ID: id, Revision: r.Revision, TaskRound: record.TaskRound, AttemptID: r.CurrentAttemptID, RunState: string(r.State),
+		InputDigest: r.Input.Digest,
+		ID:          id, Revision: r.Revision, TaskRound: record.TaskRound, AttemptID: r.CurrentAttemptID, RunState: string(r.State),
 		ServerUsage: record.Usage, BudgetLimits: record.Profile.BudgetLimits, TerminationConfirmed: r.Termination.Confirmed,
 		UnresolvedEffects: r.Termination.UnresolvedEffects, Checkpoints: len(record.Checkpoints), HumanInputs: len(record.Inputs),
 	}
@@ -125,7 +143,84 @@ func Observe(record ax.Record, task tasks.View, id ids.ID) (Run, error) {
 		}
 		out.ResultDigest = result.ResultDigest
 	}
+	out.Handoff = handoff(record, task, now)
 	return out, nil
+}
+
+// Only project a reason. Never copy questions, answers, private paths, lease
+// material or candidate references into the management view. A count of past
+// questions, bytes charged to a budget, or a successful exit is insufficient.
+func handoff(record ax.Record, task tasks.View, now time.Time) string {
+	r, a := record.Run, task.Attempt
+	if r.Termination.UnresolvedEffects > 0 || r.State == execution.RunNeedsReconciliation || r.State == execution.RunCancelling ||
+		r.State.Terminal() && !r.Termination.Confirmed {
+		return "execution_unknown"
+	}
+	if a == nil || !a.ID.Valid() || r.CurrentAttemptID != a.ID || task.Seat.CurrentAttemptID != a.ID ||
+		record.TaskRound != task.Meta.Round || task.Task.Input.Digest != r.Input.Digest || task.Task.Input.Validate() != nil ||
+		record.Current.TaskRunID != r.ID || record.Current.AttemptID != a.ID {
+		return ""
+	}
+	if a.Reconciliation.UnresolvedEffects > 0 || a.State == "reconciling" || task.Meta.CancelRequested || record.CancelRequested {
+		return "execution_unknown"
+	}
+	if a.State == "active" {
+		expiry, err := clock.Parse(a.ExpiresAt)
+		if err != nil || task.Task.State != "claimed" || task.Seat.State != "claimed" {
+			return ""
+		}
+		if !now.Before(expiry) {
+			return "attempt_expired"
+		}
+	} else if a.State != "submitted" || task.Task.State != "submitted" || task.Seat.State != "submitted" {
+		return ""
+	}
+	if !r.Termination.Confirmed {
+		return ""
+	}
+	switch r.State {
+	case execution.RunWaitingInput:
+		if a.State != "active" || len(record.Inputs) == 0 || len(record.Checkpoints) == 0 {
+			return ""
+		}
+		cp := record.Checkpoints[len(record.Checkpoints)-1]
+		if cp.TaskRunID != r.ID || cp.AttemptID != a.ID || cp.InputSnapshotDigest != r.Input.Digest || cp.ProfileDigest != r.Profile.Digest {
+			return ""
+		}
+		q := record.Inputs[len(record.Inputs)-1]
+		expires, err := clock.Parse(q.ExpiresAt)
+		target, hashErr := ax.InputTargetDigest(record, q)
+		if err != nil || hashErr != nil || q.TargetDigest != target || !q.ID.Valid() || q.Answer != "" || q.AnsweredBy != "" {
+			return ""
+		}
+		if !now.Before(expires) {
+			return "input_expired"
+		}
+		switch q.Kind {
+		case "external_action_approval":
+			return "awaiting_authorization"
+		case "clarification", "scope_change", "budget_change":
+			return "input_required"
+		}
+	case execution.RunExecutionSucceeded:
+		result := record.Result
+		if result == nil || !result.Termination.Confirmed || result.Termination.UnresolvedEffects != 0 || len(result.CandidateIDs) == 0 {
+			return ""
+		}
+		for _, id := range result.CandidateIDs {
+			ref := record.CandidateRefs[id]
+			if ref.Validate(true) != nil || a.State == "submitted" && !slices.Contains(task.Task.OutputRefs, ref) {
+				return ""
+			}
+			if !slices.ContainsFunc(record.Candidates, func(c ae.ArtifactCandidate) bool {
+				return c.ID == id && c.TaskRunID == r.ID && c.AttemptID == a.ID && c.ValidationState == "pending" && c.Validate() == nil
+			}) {
+				return ""
+			}
+		}
+		return "verify_artifacts"
+	}
+	return ""
 }
 
 type NodeItem struct {

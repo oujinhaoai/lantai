@@ -62,7 +62,7 @@ func recoveryBuildError(stage string, err error) error {
 		reason = "permission_denied"
 	case fileop.Classify(err) == errcode.StorageFull:
 		reason = "insufficient_space"
-	case errors.Is(err, fsutil.ErrUnsupported), errors.Is(err, syscall.ENOTSUP), errors.Is(err, syscall.ENOSYS), errors.Is(err, syscall.EXDEV):
+	case errors.Is(err, ErrRecoveryPublishUnsupported), errors.Is(err, fsutil.ErrUnsupported), errors.Is(err, syscall.ENOTSUP), errors.Is(err, syscall.ENOSYS), errors.Is(err, syscall.EXDEV):
 		reason = "operation_unsupported"
 	case fileop.Classify(err) == errcode.StorageUnavailable:
 		reason = "storage_unavailable"

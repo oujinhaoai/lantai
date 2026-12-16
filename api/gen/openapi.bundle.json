@@ -11980,9 +11980,24 @@
             "minimum": 0,
             "type": "integer"
           },
+          "handoff": {
+            "description": "仅为当前读取时可证明的接手提示。未决执行禁止推断成失败或自动重派。缺失不证明无需核对。",
+            "enum": [
+              "awaiting_authorization",
+              "input_required",
+              "execution_unknown",
+              "verify_artifacts",
+              "input_expired",
+              "attempt_expired"
+            ],
+            "type": "string"
+          },
           "human_inputs": {
             "minimum": 0,
             "type": "integer"
+          },
+          "input_snapshot_digest": {
+            "$ref": "#/components/schemas/Digest"
           },
           "result_digest": {
             "$ref": "#/components/schemas/Digest"

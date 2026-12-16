@@ -48,9 +48,14 @@ type BackupControl struct {
 	schedulerCancel  context.CancelFunc
 	schedulerDone    chan struct{}
 	now              func() time.Time
+	// An idle read or reconciliation of an installed package cannot show
+	// that publication works again. Only a successful probe clears this.
+	publicationFailure *backupmgmt.Availability
 	// Internal test-only boundary synchronization. There is no environment,
 	// configuration, HTTP or CLI path that can install this hook.
 	testBoundary func(string, BackupJob)
+	// A per-controller fault can only reject a probe, never grant admission.
+	testPublicationFault func(string) error
 	// Optional observer scoped to this controller, only assigned by package tests.
 	atomicWriteObserver func(string, fsutil.AtomicWriteStage) error
 	// Internal test-only fault injection, never an external configuration hook.
@@ -72,16 +77,11 @@ func (a *App) EnableBackups(ctx context.Context, root, rootID string) (*BackupCo
 	if !filepath.IsAbs(root) || filepath.Clean(root) != root {
 		return nil, errors.New("backup root must be a canonical absolute path")
 	}
-	var err error
 	if rootID == "" || len(rootID) > 128 || strings.TrimSpace(rootID) != rootID {
 		return nil, errors.New("invalid backup root identity")
 	}
 	b := &BackupControl{app: a, root: root, rootID: rootID, jobs: map[ids.ID]BackupJob{}, receipts: map[ids.ID][]backupReceipt{}, ctx: ctx, run: a.Backup, now: func() time.Time { return a.Instance.Clock().Now() }}
 	if err := b.preflight(); err != nil {
-		return nil, err
-	}
-	b.rootInfo, err = os.Stat(root)
-	if err != nil {
 		return nil, err
 	}
 	if err := b.loadJobs(); err != nil {
@@ -115,8 +115,8 @@ func (b *BackupControl) save(j BackupJob) error {
 	return b.writeControlRecord(filepath.Join(b.journalDir(), string(j.ID)+".json"), raw)
 }
 
-// preflight never creates the root. A separately provisioned marker prevents a
-// missing mount from silently falling back to a newly created local directory.
+// preflight is read-only, including for idle overview polls. Actual admission
+// also tests publication in the selected job directory.
 func (b *BackupControl) preflight() error {
 	if !filepath.IsAbs(b.root) || filepath.Clean(b.root) != b.root || !validBackupRootID(b.rootID) {
 		return errors.New("invalid backup root identity or absolute path")
@@ -125,13 +125,14 @@ func (b *BackupControl) preflight() error {
 	if err != nil || resolved != b.root {
 		return errors.New("backup root must be an existing real directory without symlink aliases")
 	}
-	st, err := os.Stat(b.root)
+	st, err := os.Lstat(b.root)
 	if err != nil || !st.IsDir() {
 		return errors.New("backup root is not a directory")
 	}
-	if err := fsutil.CheckPrivate(b.root); err != nil || !backupPrivateOwner(st) {
+	if !privateBackupDirectory(st) {
 		return errors.New("backup root permissions must be private and owned by service user")
 	}
+	root := st
 	if b.rootInfo != nil && !os.SameFile(b.rootInfo, st) {
 		return errors.New("backup root was replaced or remounted")
 	}
@@ -164,28 +165,17 @@ func (b *BackupControl) preflight() error {
 		return errors.New("backup destination has insufficient free space")
 	}
 	if b.rootInfo == nil {
-		b.rootInfo = stRoot(b.root)
+		b.rootInfo = root
 	}
-	probe, err := os.CreateTemp(b.root, ".lantai-probe-")
-	if err != nil {
-		return err
-	}
-	name := probe.Name()
-	defer os.Remove(name)
-	_, err = probe.Write([]byte("backup probe\n"))
-	if err == nil {
-		err = probe.Sync()
-	}
-	return errors.Join(err, probe.Close())
+	return nil
 }
-func stRoot(root string) os.FileInfo { st, _ := os.Stat(root); return st }
 
 func (b *BackupControl) checkDestination() error {
-	st, err := os.Stat(b.root)
+	st, err := os.Lstat(b.root)
 	if err != nil || !os.SameFile(b.rootInfo, st) {
 		return errors.New("backup root unavailable or replaced")
 	}
-	if err := fsutil.CheckPrivate(b.root); err != nil || !backupPrivateOwner(st) {
+	if !privateBackupDirectory(st) {
 		return errors.New("backup root permissions changed")
 	}
 	marker := filepath.Join(b.root, BackupRootMarker)
@@ -293,9 +283,6 @@ func (b *BackupControl) startLocked(req BackupRequest, key, source, scheduledFor
 	if req.DrainSeconds < 1 || req.DrainSeconds > 3600 || req.TimeoutSeconds < 1 || req.TimeoutSeconds > 86400 || req.DrainSeconds > req.TimeoutSeconds {
 		return BackupJob{}, backupmgmt.ErrInvalid
 	}
-	if availability := b.availabilityLocked(); !availability.Available {
-		return BackupJob{}, fmt.Errorf("%w: %s", backupmgmt.ErrUnavailable, availability.Error)
-	}
 	var j BackupJob
 	if req.Resume != "" {
 		var ok bool
@@ -317,6 +304,10 @@ func (b *BackupControl) startLocked(req BackupRequest, key, source, scheduledFor
 			j.ScheduleRevision = b.management.Schedule.Revision
 		}
 	}
+	target, err := b.admitTargetLocked(string(j.ID), req.Resume != "", j.CaptureStarted || j.BackupID != "")
+	if err != nil {
+		return BackupJob{}, err
+	}
 	j.State, j.Error, j.UpdatedAt = "draining", "", b.now()
 	j.Attempt++
 	oldReceipts := b.receipts[j.ID]
@@ -327,6 +318,7 @@ func (b *BackupControl) startLocked(req BackupRequest, key, source, scheduledFor
 	if err := b.save(j); err != nil {
 		b.receipts[j.ID] = oldReceipts
 		b.managementErr = err
+		_ = target.removeEmpty()
 		return BackupJob{}, err
 	}
 	b.reachTestBoundary("job.accept.after_record", j)
@@ -335,7 +327,7 @@ func (b *BackupControl) startLocked(req BackupRequest, key, source, scheduledFor
 	// Close admission before acknowledging the trigger, eliminating a new-request race.
 	b.app.business.close()
 	b.controlAuthOpen = true
-	go b.execute(c, j, req)
+	go b.execute(c, j, req, target)
 	return j, nil
 }
 
@@ -391,12 +383,12 @@ func (b *BackupControl) cancelLocked(id ids.ID) (BackupJob, error) {
 	return j, nil
 }
 
-func (b *BackupControl) execute(ctx context.Context, j BackupJob, req BackupRequest) {
+func (b *BackupControl) execute(ctx context.Context, j BackupJob, req BackupRequest, admitted backupTarget) {
 	var err error
 	var m operations.BackupManifest
 	var maintenance *operations.Maintenance
 	var verified os.FileInfo
-	target := filepath.Join(b.root, string(j.ID))
+	target := admitted.dir
 	failureCode := "backup_failed"
 	// Finalization owns the exit fence for every path, including panic and
 	// a drain that never acquired maintenance. It runs only after work exits.
@@ -502,15 +494,11 @@ func (b *BackupControl) execute(ctx context.Context, j BackupJob, req BackupRequ
 		failureCode = availabilityCode(err)
 		return
 	}
-	if st, e := os.Lstat(target); e == nil {
-		resolved, e := filepath.EvalSymlinks(target)
-		if e != nil || !st.IsDir() || resolved != target {
-			failureCode = "unsafe_backup_target"
-			err = errors.New("unsafe backup target")
-			return
-		}
-	} else if !errors.Is(e, fs.ErrNotExist) {
-		err = e
+	if admitted.info != nil {
+		err = admitted.check()
+	}
+	if err != nil {
+		failureCode = "unsafe_backup_target"
 		return
 	}
 	if req.Resume != "" {
@@ -553,7 +541,16 @@ func (b *BackupControl) execute(ctx context.Context, j BackupJob, req BackupRequ
 		return
 	}
 	b.reachTestBoundary("job.backing_up", j)
-	m, err = b.run(c, operations.BackupOptions{Destination: target, BackupID: j.BackupID, CheckDestination: func(context.Context) error { return b.checkDestination() }})
+	m, err = b.run(c, operations.BackupOptions{
+		Destination: target, BackupID: j.BackupID,
+		CheckDestination: func(context.Context) error {
+			if err := b.checkDestination(); err != nil {
+				return err
+			}
+			return admitted.check()
+		},
+		CheckResetDestination: func(context.Context) error { return b.checkResetTarget(&admitted) },
+	})
 	var access *operations.RecoveryPackageAccessError
 	if err == nil {
 		completed := j
@@ -578,7 +575,10 @@ func (b *BackupControl) execute(ctx context.Context, j BackupJob, req BackupRequ
 		}
 	}
 	var build *operations.RecoveryPackageBuildError
-	if errors.As(err, &access) {
+	var admission *backupmgmt.AdmissionError
+	if errors.As(err, &admission) {
+		failureCode = admission.Reason
+	} else if errors.As(err, &access) {
 		failureCode = access.Reason
 	} else if errors.As(err, &build) {
 		failureCode = build.Error()

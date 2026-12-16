@@ -269,6 +269,18 @@ func (c *Client) pullWorkset(ctx context.Context, in WorksetInput, directory, pu
 		return r, err
 	}
 	defer root.Close()
+	return c.downloadWorkset(ctx, p, directory, purpose, root)
+}
+
+// Imports pin a single verification root across all items, including the
+// initial manifest reads. Use the same transfer checks as an ordinary pull.
+func (c *Client) downloadWorkset(ctx context.Context, p WorksetPlan, directory, purpose string, root *os.Root) (WorksetReceipt, error) {
+	r := WorksetReceipt(p)
+	r.Schema, r.State = WorksetReceiptSchema, "partial"
+	err := checkWorksetRoot(directory, root)
+	if err != nil {
+		return r, err
+	}
 	// Recheck every local target before the first grant, since the filesystem
 	// may have changed while the read-only plan fetched the manifests.
 	if err = checkWorksetFiles(ctx, root, &p); err != nil {

@@ -8,6 +8,7 @@ import {
 import {
   api,
   APIError,
+  backupPublicationErrors,
   hasCSRF,
   isSessionError,
   message,
@@ -109,6 +110,7 @@ const stateNames: Record<string, string> = {
   dst_missing: "夏令时跳过此时间，未运行",
 };
 const errorNames: Record<string, string> = {
+  ...backupPublicationErrors,
   cancelled: "管理员取消了任务。",
   timeout: "任务超时。请检查存储和在途操作后续传。",
   backup_failed: "备份或验证失败。请检查 core 日志和备份存储。",
@@ -216,9 +218,17 @@ export function canManageBackups(who: Identity) {
   );
 }
 function ErrorNotice({ error }: { error: unknown }) {
+  const reason =
+    error instanceof APIError && error.code === "STORAGE_UNAVAILABLE"
+      ? error.reason
+      : undefined;
   return (
     <div className="error" role="alert">
-      <strong>{message(error)}</strong>
+      <strong>
+        {reason && !reason.startsWith("backup_package_") && errorNames[reason]
+          ? errorText(reason)
+          : message(error)}
+      </strong>
       {error instanceof APIError && error.requestID && (
         <small>请求编号：{error.requestID}</small>
       )}
@@ -692,6 +702,11 @@ export function BackupManagement({
   const current = overview?.current;
   const active = !!current && activeStates.has(current.state);
   const mutable = !restricted && hasCSRF() && !busy && !active;
+  const retryPublication =
+    !!overview?.availability.error &&
+    Object.hasOwn(backupPublicationErrors, overview.availability.error);
+  const canAttempt =
+    mutable && (overview?.availability.available || retryPublication);
   const announcedJob =
     current ||
     history.find(
@@ -783,7 +798,7 @@ export function BackupManagement({
                 {overview.availability.available
                   ? overview.availability.check_deferred
                     ? "开始前检查可用"
-                    : "可用"
+                    : "基础检查通过"
                   : overview.availability.configured
                     ? "暂不可用"
                     : "尚未配置"}
@@ -792,7 +807,7 @@ export function BackupManagement({
                 {overview.availability.check_deferred
                   ? `备份进行中，目录状态为开始前检查结果（${date(overview.availability.checked_at)}）；实时探测已延后。`
                   : overview.availability.available
-                    ? "目录已通过当前可用性检查。实际任务仍会重新检查。"
+                    ? "目录、标识与预留空间通过只读检查。新备份会在暂停业务前实测能否原子发布且不覆盖已有文件。"
                     : errorText(
                         overview.availability.error ||
                           (overview.availability.configured
@@ -802,7 +817,9 @@ export function BackupManagement({
               </p>
               {!overview.availability.available && (
                 <p className="subtle">
-                  请检查部署配置、外部存储挂载、目录标识及服务账户权限。目录不可用不会阻止正常业务使用。
+                  {retryPublication
+                    ? `上次发布检查未通过（${date(overview.availability.checked_at)}）。刷新时只读取目录信息。修复后重新发起或续传，系统会再次检查。`
+                    : "请检查部署配置、外部存储挂载、目录标识及服务账户权限。目录不可用不会阻止正常业务使用。"}
                 </p>
               )}
             </section>
@@ -858,9 +875,9 @@ export function BackupManagement({
                 <button
                   className="primary"
                   onClick={() => void start()}
-                  disabled={!mutable || !overview.availability.available}
+                  disabled={!canAttempt}
                 >
-                  立即备份
+                  {retryPublication ? "修复后重试备份" : "立即备份"}
                 </button>
               )}
             </div>
@@ -913,7 +930,7 @@ export function BackupManagement({
                     <button
                       className="secondary"
                       onClick={() => void resume(current)}
-                      disabled={!mutable || !overview.availability.available}
+                      disabled={!canAttempt}
                     >
                       续传此任务
                     </button>
@@ -921,7 +938,7 @@ export function BackupManagement({
               </>
             ) : (
               <p className="backup-empty">
-                暂无正在执行的备份。立即备份会先排空在途操作，再复制并验证内容。
+                暂无正在执行的备份。发布检查通过后才会排空在途操作、复制并验证内容。
               </p>
             )}
             <p className="subtle">
@@ -1146,7 +1163,7 @@ export function BackupManagement({
                     <button
                       className="secondary"
                       onClick={() => void resume(job)}
-                      disabled={!mutable || !overview.availability.available}
+                      disabled={!canAttempt}
                     >
                       续传此任务
                     </button>

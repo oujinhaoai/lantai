@@ -33,7 +33,7 @@ const assetHelp = `素材管理（现有公共 API 与显式本地副本，不�
   asset workset plan|pull --input WORKSET --directory DIR [--purpose archive_review]
   asset workset list|open|record-prepare|record-save|return-prepare|return-apply|adopt-prepare --input JSON [--directory DIR --state FILE --output FILE]
   asset import plan --input INPUT --directory SOURCE --output PLAN
-  asset import apply --input PLAN --directory SOURCE --state STATE_DIR --output REPORT
+  asset import apply --input PLAN --directory SOURCE --state STATE_DIR --output REPORT [--approved-digest DIGEST]
   asset import verify --input PLAN --report REPORT --directory SOURCE --state STATE_DIR --destination VERIFY_DIR
   asset references plan --input INPUT --directory NOTES --output PLAN
   asset references copy --input PLAN --directory NOTES --destination COPY --output RECEIPT
@@ -42,11 +42,13 @@ profile 输入为 {input: PushInput, profile: AssetProfile}；find 为 {filter: 
 profile、dependencies、comfy-preflight、workset audit、import plan/audit 和 references 不连接服务端；远端命令使用 --server、--session-file / LANTAI_SESSION_TOKEN。
 公共选项：--ca-file PEM、--allow-http（仅loopback开发）、--output FILE（私有JSON结果）。
 import 不移动/删除源文件；apply 是显式写入口，先审阅 plan；verify 写入独立验证目录。
+SD 卡模式用 schema 和 card {project_id,batch_id,rights} 生成逐文件计划，apply 必须传入审阅时的 --approved-digest。部分回执请保留，续跑选新输出文件。
 references 仅按显式映射创建独立笔记副本；rollback 另建原文副本并保留显式声明的切换后固定版本引用。
 退出码非零时仍可能输出逐项/部分结果；description_pending 不是完整批次成功，不要换state或重传修复。
 `
 
 type assetOptions struct {
+	approvedDigest                                                                         string
 	server, session, caFile, input, directory, state, output, report, destination, purpose string
 	postCutoverRefs, artifact                                                              string
 	allowHTTP                                                                              bool
@@ -87,6 +89,7 @@ func runAssets(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	f.StringVar(&o.state, "state", "", "private batch state directory")
 	f.StringVar(&o.output, "output", "", "private result JSON")
 	f.StringVar(&o.report, "report", "", "prior import report")
+	f.StringVar(&o.approvedDigest, "approved-digest", "", "reviewed import plan digest (required for card apply)")
 	f.StringVar(&o.destination, "destination", "", "independent verification destination")
 	f.StringVar(&o.purpose, "purpose", "archive_review", "read purpose")
 	f.StringVar(&o.artifact, "artifact", "", "explicit private derived artifact")
@@ -100,6 +103,9 @@ func runAssets(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	}
 	if f.NArg() != 0 {
 		return writeError(stderr, usage("unexpected asset command positional arguments"))
+	}
+	if o.approvedDigest != "" && name != "import-apply" {
+		return writeError(stderr, usage("--approved-digest is only for asset import apply"))
 	}
 	// Decode this once before pinning an output: rollback's original source
 	// root is in the plan, not --directory (which names the managed copy).
@@ -154,6 +160,11 @@ func runAssets(ctx context.Context, args []string, stdout, stderr io.Writer) int
 			return writeError(stderr, err)
 		}
 		defer output.Close()
+		if o.approvedDigest != "" {
+			if err := output.CheckImportOutput(o.state, o.approvedDigest); err != nil {
+				return writeError(stderr, err)
+			}
+		}
 	}
 	value, err := executeAsset(ctx, name, o)
 	if value != nil {
@@ -167,7 +178,8 @@ func runAssets(ctx context.Context, args []string, stdout, stderr io.Writer) int
 				saveErr = errors.New("asset: output parent changed during the operation")
 			}
 			if saveErr == nil {
-				if name == "workset-audit" || name == "import-audit" || name == "metadata-plan" || name == "workset-record-prepare" || name == "workset-return-prepare" || name == "workset-adopt-prepare" || name == "recovery-evidence-prepare" {
+				verification, _ := value.(client.ImportVerifyReport)
+				if name == "import-plan" || o.approvedDigest != "" || verification.BatchID != "" || name == "workset-audit" || name == "import-audit" || name == "metadata-plan" || name == "workset-record-prepare" || name == "workset-return-prepare" || name == "workset-adopt-prepare" || name == "recovery-evidence-prepare" {
 					saveErr = output.WriteOriginal(append(raw, '\n'))
 				} else {
 					saveErr = output.Write(append(raw, '\n'))
@@ -288,7 +300,11 @@ func executeAsset(ctx context.Context, name string, o assetOptions) (any, error)
 		if err := decodeAssetInput(o.input, &in); err != nil {
 			return nil, err
 		}
-		return client.PrepareImport(ctx, in, o.directory)
+		plan, err := client.PrepareImport(ctx, in, o.directory)
+		if err != nil {
+			return nil, err
+		}
+		return plan, nil
 	case "references-plan", "references-copy", "references-rollback":
 		if o.directory == "" || o.output == "" {
 			return nil, usage("references requires --directory and --output")
@@ -373,6 +389,9 @@ func executeAsset(ctx context.Context, name string, o assetOptions) (any, error)
 		if err := decodeAssetInput(o.input, &plan); err != nil {
 			return nil, err
 		}
+		if name == "import-apply" && (plan.Input.Card != nil || o.approvedDigest != "") && (o.approvedDigest == "" || o.approvedDigest != plan.Digest) {
+			return nil, usage("import apply requires the original reviewed --approved-digest")
+		}
 		if err := client.ValidateImportPlan(ctx, plan, o.directory); err != nil {
 			return nil, err
 		}
@@ -400,9 +419,17 @@ func executeAsset(ctx context.Context, name string, o assetOptions) (any, error)
 	case "workset-pull":
 		return c.PullWorkset(ctx, workset, o.directory, o.purpose)
 	case "import-apply":
-		return c.ApplyImport(ctx, plan, o.directory, o.state)
+		report, err := c.ApplyReviewedImport(ctx, plan, o.directory, o.state, o.approvedDigest)
+		if err != nil && len(report.Results) == 0 {
+			return nil, err
+		}
+		return report, err
 	case "import-verify":
-		return c.VerifyImport(ctx, plan, report, o.directory, o.state, o.destination, o.purpose)
+		verified, err := c.VerifyImport(ctx, plan, report, o.directory, o.state, o.destination, o.purpose)
+		if err != nil && plan.Input.Card != nil && len(verified.Results) == 0 {
+			return nil, err
+		}
+		return verified, err
 	}
 	panic("unreachable asset command")
 }
