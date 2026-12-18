@@ -50,7 +50,7 @@ func TestBackupSensitiveParserBindsActionToKind(t *testing.T) {
 	} {
 		in := SensitiveRequest{}
 		_ = json.Unmarshal([]byte(`{"action":"`+tc.action+`","command":`+tc.body+`}`), &in)
-		_, err := parseSensitive(in)
+		_, err := parseSensitive(in, "")
 		if (err == nil) != tc.valid {
 			t.Fatalf("%s: %v", tc.body, err)
 		}
