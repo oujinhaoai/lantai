@@ -9,7 +9,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/oujinhaoai/lantai/internal/apiv1"
 	"github.com/oujinhaoai/lantai/internal/cli"
+	"github.com/oujinhaoai/lantai/internal/client"
+	"github.com/oujinhaoai/lantai/internal/contract/authz"
+	"github.com/oujinhaoai/lantai/internal/contract/errcode"
 	"github.com/oujinhaoai/lantai/internal/contract/ids"
 	"github.com/oujinhaoai/lantai/internal/identity"
 	"github.com/oujinhaoai/lantai/internal/storage"
@@ -27,7 +31,7 @@ func TestPersonalReaderSelfViaCLI(t *testing.T) {
 			project := e.project.ProjectID
 			actor := e.admin.Context.PrincipalID
 			e.setRole(actor, identity.RoleOwner, true)
-			other, _ := e.agent("existing@reader", identity.RoleContributor)
+			other, otherSession := e.agent("existing@reader", identity.RoleContributor)
 			readers := []ids.ID{}
 			if existing {
 				readers = append(readers, other.ID)
@@ -122,6 +126,14 @@ func TestPersonalReaderSelfViaCLI(t *testing.T) {
 			}
 			visible := func(want bool) {
 				t.Helper()
+				var info apiv1.ProjectView
+				detail := call("", "project", "show", "--name", e.project.Key)
+				if json.Unmarshal(detail, &info) != nil || info.PersonalRead == nil || info.PersonalRead.Allowed != want || info.PersonalRead.Guidance == "" {
+					t.Fatalf("unexpected personal read permission, want %t", want)
+				}
+				if bytes.Contains(detail, []byte(other.ID)) || bytes.Contains(detail, []byte(version.AssetID)) || bytes.Contains(detail, []byte(version.Slug)) {
+					t.Fatal("project detail disclosed a reader or asset")
+				}
 				match := bytes.Contains(call("", "search", "--project", string(project)), []byte(version.AssetID))
 				if match != want {
 					t.Fatalf("search visibility %v want %v", match, want)
@@ -172,12 +184,37 @@ func TestPersonalReaderSelfViaCLI(t *testing.T) {
 			assertList(append(slices.Clone(readers), actor))
 			visible(true)
 			call("USE_RESTRICTED", "pull", "--ref", version.URI, "--directory", t.TempDir(), "--purpose", "production")
+			var saved struct{ Token string }
+			if err := client.LoadState(session, &saved); err != nil {
+				t.Fatal(err)
+			}
+			var link client.DownloadLink
+			raw := call("", "download-link", "--asset", string(version.AssetID), "--version", string(version.VersionID), "--path", "content.txt", "--purpose", "archive_review")
+			if err := json.Unmarshal(raw, &link); err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(downloadLinkBytes(t, link, saved.Token, "", 200), blob) {
+				t.Fatal("signed download differs from the original")
+			}
 			request(change("add_self"), "")
 			call("PRECONDITION_FAILED", "identity", "challenge", "--input", input)
 			remove := change("remove_self")
 			execute(remove, approve(remove), "revoke-self", "")
 			assertList(readers)
 			visible(false)
+			if !e.clk.Now().Before(link.ExpiresAt) {
+				t.Fatal("old link must still be unexpired when checking revocation")
+			}
+			for _, byteRange := range []string{"", "bytes=0-3"} {
+				body := downloadLinkBytes(t, link, saved.Token, byteRange, 403)
+				if !bytes.Contains(body, []byte(errcode.UseRestricted)) || bytes.Contains(body, blob[:4]) {
+					t.Fatal("expected a policy denial without file bytes")
+				}
+			}
+			if existing {
+				checkDecision(t, e, otherSession.Context, version.Ref, authz.PurposeArchiveReview, "")
+				checkDecision(t, e, otherSession.Context, version.Ref, authz.PurposeProduction, errcode.UseRestricted)
+			}
 		})
 	}
 }

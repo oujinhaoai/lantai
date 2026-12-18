@@ -696,6 +696,14 @@ section {
   margin-bottom: 30px;
   color: var(--muted);
 }
+.project-facts .personal-read {
+  flex-basis: 100%;
+  font-size: 14px;
+  line-height: 1.65;
+}
+.personal-read strong {
+  color: var(--green);
+}
 .project-facts code,
 .project-facts b {
   margin-left: 10px;

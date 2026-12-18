@@ -31,6 +31,7 @@ func Help() string {
 凭据：LANTAI_SESSION_TOKEN 或私有会话文件；login --credentials-file FILE；session exchange --token-file FILE 或 LANTAI_TOKEN。
 session status --session-file FILE；session continue --session-file FILE --token-file FILE --id PREVIOUS_SESSION --ttl-seconds N --idempotency-key ORIGINAL_KEY。
 push/upload --input MANIFEST [--directory DIR] [--state FILE]；恢复必须复用同一state。
+project show --name PROJECT_KEY 查看当前会话的个人素材读取权限和下一步提示。
 versions --asset ID [--cursor CURSOR --limit N]；rights show --asset ID --version ID；rights evidence --input JSON --idempotency-key KEY。
 show/pull --asset ID --version ID（或 --ref lantai://...）；pull --directory DIR。
 pull --purpose：archive_review（默认）| reference | production | generative_input | raw_export；用途须经服务端权利与授权校验。

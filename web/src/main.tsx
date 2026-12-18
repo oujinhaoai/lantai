@@ -634,6 +634,17 @@ function ProjectDetail({
               状态 <b>{project.state === "archived" ? "已归档" : "进行中"}</b>
             </span>
             {project.description_pending && <span>部分著录待完成</span>}
+            <span className="personal-read">
+              <strong>
+                {project.personal_read?.allowed === true
+                  ? "当前会话可读取个人素材"
+                  : project.personal_read?.allowed === false
+                    ? "当前会话无个人素材读取权限"
+                    : "个人素材读取权限未确认"}
+              </strong>{" "}
+              {project.personal_read?.guidance ||
+                "服务端未提供权限信息，请向项目负责人核对。"}
+            </span>
           </div>
           {runner ? (
             <RunnerView

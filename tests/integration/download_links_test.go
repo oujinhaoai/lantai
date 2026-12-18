@@ -65,35 +65,6 @@ func TestDownloadLinksCLIAndMCPToIsolatedRestore(t *testing.T) {
 		t.Fatal("missing complete package")
 	}
 	h := newConsistencyClient(t, buildConsistencyCLI(t), origin, admin.Token)
-	download := func(t *testing.T, link client.DownloadLink, token string, byteRange string, want int) []byte {
-		t.Helper()
-		req, err := http.NewRequestWithContext(t.Context(), link.Method, link.URL, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for k, v := range link.Headers {
-			req.Header.Set(k, v)
-		}
-		if token != "" {
-			req.Header.Set("Authorization", "Bearer "+token)
-		}
-		if byteRange != "" {
-			req.Header.Set("Range", byteRange)
-		}
-		res, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer res.Body.Close()
-		raw, err := io.ReadAll(res.Body)
-		if err != nil || res.StatusCode != want {
-			t.Fatalf("download status=%d want=%d err=%v", res.StatusCode, want, err)
-		}
-		if want == 200 && (int64(len(raw)) != link.Size || digest.Of(raw).Hex() != link.SHA256) {
-			t.Fatal("download integrity mismatch")
-		}
-		return raw
-	}
 	decode := func(t *testing.T, value any) client.DownloadLink {
 		t.Helper()
 		raw, err := json.Marshal(value)
@@ -127,10 +98,10 @@ func TestDownloadLinksCLIAndMCPToIsolatedRestore(t *testing.T) {
 				}
 				fileLink = decode(t, out.StructuredContent)
 			}
-			if !bytes.Equal(download(t, fileLink, admin.Token, "", 200), content) {
+			if !bytes.Equal(downloadLinkBytes(t, fileLink, admin.Token, "", 200), content) {
 				t.Fatal("ordinary bytes differ")
 			}
-			download(t, fileLink, "", "", 401)
+			downloadLinkBytes(t, fileLink, "", "", 401)
 			approval := backupApproval(t, e, b, string(identity.ActBackupExport), identity.ApproveBackup{Kind: "download", JobID: j.ID, PackageSHA256: j.Package.SHA256})
 			in := client.BackupDownloadInput{GrantID: approval, SHA256: j.Package.SHA256}
 			var link client.DownloadLink
@@ -155,22 +126,22 @@ func TestDownloadLinksCLIAndMCPToIsolatedRestore(t *testing.T) {
 			if !link.Sensitive || len(link.Headers) != 1 {
 				t.Fatal("missing sensitive headers metadata")
 			}
-			raw := download(t, link, admin.Token, "", 200)
+			raw := downloadLinkBytes(t, link, admin.Token, "", 200)
 			if mode == "mcp" {
 				saved = filepath.Join(downloadedDirectory, "downloaded.lantai")
 				if err := os.WriteFile(saved, raw, 0600); err != nil {
 					t.Fatal(err)
 				}
 			}
-			download(t, link, admin.Token, "", 200) // same approval permits retry
-			if len(download(t, link, admin.Token, "bytes=0-63", 206)) != 64 {
+			downloadLinkBytes(t, link, admin.Token, "", 200) // same approval permits retry
+			if len(downloadLinkBytes(t, link, admin.Token, "bytes=0-63", 206)) != 64 {
 				t.Fatal("range download")
 			}
-			download(t, link, machine.Token, "", 403)
-			download(t, link, "", "", 401)
+			downloadLinkBytes(t, link, machine.Token, "", 403)
+			downloadLinkBytes(t, link, "", "", 401)
 			bad := link
 			bad.Headers = map[string]string{"X-Lantai-Backup-Download": "expired-or-unknown"}
-			download(t, bad, admin.Token, "", 403)
+			downloadLinkBytes(t, bad, admin.Token, "", 403)
 		})
 	}
 	if saved == "" {
@@ -192,4 +163,34 @@ func TestDownloadLinksCLIAndMCPToIsolatedRestore(t *testing.T) {
 	}
 	assertManagedBackupRestores(t, e, snapshot, manifest, key, machine, credential.Secret, oldRead.URL, v.AssetID, v.VersionID, content, false)
 	t.Logf("CLI and actual stdio MCP: file and complete package downloads verified; repeated GET and Range accepted, unauthenticated/wrong-session/invalid-permit refused; downloaded backup restored, credentials rotated, admin rebuilt, index and %d source bytes verified; job=%s sha256=%s", len(content), j.ID, j.Package.SHA256)
+}
+
+func downloadLinkBytes(t *testing.T, link client.DownloadLink, token string, byteRange string, want int) []byte {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), link.Method, link.URL, nil)
+	if err != nil {
+		t.Fatalf("invalid download request (%T)", err)
+	}
+	for k, v := range link.Headers {
+		req.Header.Set(k, v)
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	if byteRange != "" {
+		req.Header.Set("Range", byteRange)
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("download request failed (%T)", err)
+	}
+	defer res.Body.Close()
+	raw, err := io.ReadAll(res.Body)
+	if err != nil || res.StatusCode != want {
+		t.Fatalf("download status=%d want=%d err=%v", res.StatusCode, want, err)
+	}
+	if want == 200 && (int64(len(raw)) != link.Size || digest.Of(raw).Hex() != link.SHA256) {
+		t.Fatal("download integrity mismatch")
+	}
+	return raw
 }

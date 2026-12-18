@@ -12,7 +12,7 @@ Lantai 管理图像、视频、音频、配置、文档，以及 3D 模型、动
 
 新增[隔离恢复演练](docs/contracts/recovery-drill.md)：`serve-drill` 仅开放独立恢复副本的本机受限服务，保留正式恢复门闩，允许源实例继续在线而不虚报停机或备份后对账完成。外部执行、备份与自动调度关闭；演练数据不能直接提升为正式接管。
 
-项目所有者和兼任项目成员的系统管理员可通过 [CLI 本人确认](docs/contracts/client.md#个人素材读取名单)加入或退出本项目的 `personal.readers`。角色本身不授予个人素材读取权。
+在“我的项目”打开项目详情，或运行 `lantai project show --name PROJECT_KEY`、MCP `project_read`，可核对当前会话的个人素材读取权限和下一步。项目所有者和兼任项目成员的系统管理员可通过 [CLI 本人确认](docs/contracts/client.md#个人素材读取名单)加入或退出本项目的 `personal.readers`。角色本身不授予个人素材读取权。
 
 ## 当前状态
 

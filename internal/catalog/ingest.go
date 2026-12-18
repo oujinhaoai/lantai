@@ -37,6 +37,8 @@ type ProjectRequest struct {
 type Project struct {
 	commit.Project
 	Description ProjectDescription `json:"description"`
+	// Only GetProject observes the current caller's permission. Never persist it.
+	PersonalReadAllowed bool `json:"-"`
 	// DescriptionPending 表示项目已登记但说明修订尚未生效（例如维护中），
 	// 以同一幂等键重试即可补完。
 	DescriptionPending bool         `json:"description_pending,omitempty"`

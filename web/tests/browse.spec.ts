@@ -110,10 +110,16 @@ test("Chinese browse, project isolation, real pagination, fixed detail and histo
     .getByRole("link", { name: "我的项目" })
     .click();
   await page.getByRole("link", { name: /空白工作室/ }).click();
+  await expect(page.getByText("当前会话可读取个人素材")).toBeVisible();
+  await expect(page.getByText(/仍会核验素材权利和用途限制/)).toBeVisible();
   await expect(
     page.getByRole("heading", { name: "暂无可见资源" }),
   ).toBeVisible();
   await shot(page, info, "empty");
+  await page.getByRole("link", { name: "返回项目" }).click();
+  await page.getByRole("link", { name: /盘丝洞/ }).click();
+  await expect(page.getByText("当前会话无个人素材读取权限")).toBeVisible();
+  await expect(page.getByText(/通过 CLI 申请，用本人动态码确认/)).toBeVisible();
   await page
     .getByRole("navigation")
     .getByRole("link", { name: "素材库" })
