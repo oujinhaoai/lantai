@@ -44,17 +44,26 @@ func (c *SelfPersonalReader) check() error {
 	return nil
 }
 
+// Replays require current membership, but must not reapply the original delta
+// or compare its pre-write revision with the already updated project.
+func (c *SelfPersonalReader) requireCaller(ctx context.Context, q commands.DBTX, v verified) error {
+	if v.sess.Channel != ChannelCLI || c.actor != v.principal.ID {
+		return errcode.New(errcode.Forbidden, "personal reader changes require your own CLI session")
+	}
+	roles, err := projectRolesOf(ctx, q, c.ProjectID, c.actor)
+	if err != nil {
+		return err
+	}
+	if len(roles) == 0 {
+		return errcode.New(errcode.Forbidden, "project membership is required")
+	}
+	return nil
+}
+
 // Every role or project policy write advances the access revision returned by
 // identity members. Check it both before showing the challenge and under the
 // security guard in Execute. The policy row has its own revision for SetPolicy.
 func (c *SelfPersonalReader) delta(ctx context.Context, q commands.DBTX) (*SetPolicy, error) {
-	roles, err := projectRolesOf(ctx, q, c.ProjectID, c.actor)
-	if err != nil {
-		return nil, err
-	}
-	if len(roles) == 0 {
-		return nil, errcode.New(errcode.Forbidden, "project membership is required")
-	}
 	rev, err := projectRevision(ctx, q, c.ProjectID)
 	if err != nil {
 		return nil, err
@@ -98,9 +107,6 @@ func (c *SelfPersonalReader) describe(ctx context.Context, q commands.DBTX) (str
 	return fmt.Sprintf("%s: %s, project %s, current account %s. Applies to ALL current and future personal assets in this project. Other readers and usage restrictions remain unchanged.", c.Key, c.Change, c.ProjectID, describePrincipal(ctx, q, c.actor)), nil
 }
 func (c *SelfPersonalReader) apply(ctx context.Context, e *applyEnv) (any, error) {
-	if c.actor != e.actor.principal.ID {
-		return nil, errcode.New(errcode.Forbidden, "actor mismatch")
-	}
 	update, err := c.delta(ctx, e.tx)
 	if err != nil {
 		return nil, err

@@ -115,6 +115,18 @@ func (s *Service) humanSession(ctx context.Context, who authz.Context) (verified
 	return v, nil
 }
 
+// 挑战、事务内执行和回执重放都要复核当前资格。本人读者命令与通用
+// SetPolicy 共用动作，但有额外的会话与成员限制。
+func (s *Service) requireCommand(ctx context.Context, q commands.DBTX, v verified, b binding, cmd Command) error {
+	if err := s.require(ctx, q, v, b.action, authz.Resource{ProjectID: b.project}); err != nil {
+		return err
+	}
+	if c, ok := cmd.(*SelfPersonalReader); ok {
+		return c.requireCaller(ctx, q, v)
+	}
+	return nil
+}
+
 // CreateChallenge 为敏感命令创建挑战（默认 5 分钟有效）。调用者必须有执行该
 // 命令的资格；服务端生成 operation_id 与待批准摘要。
 func (s *Service) CreateChallenge(ctx context.Context, who authz.Context, cmd Command) (Challenge, error) {
@@ -149,7 +161,7 @@ func (s *Service) challenge(ctx context.Context, who authz.Context, cmd Command,
 	if err != nil {
 		return Challenge{}, err
 	}
-	if err := s.require(ctx, s.main, v, b.action, authz.Resource{ProjectID: b.project}); err != nil {
+	if err := s.requireCommand(ctx, s.main, v, b, cmd); err != nil {
 		return Challenge{}, err
 	}
 	summary, err := cmd.describe(ctx, s.main)
@@ -484,7 +496,7 @@ func (s *Service) Execute(ctx context.Context, who authz.Context, grantID ids.ID
 		if err := s.checkGrant(ctx, g, v, b); err != nil {
 			return commands.Result{}, err
 		}
-		if err := s.require(ctx, tx, v, b.action, authz.Resource{ProjectID: b.project}); err != nil {
+		if err := s.requireCommand(ctx, tx, v, b, cmd); err != nil {
 			return commands.Result{}, err
 		}
 		now := s.now()
@@ -508,7 +520,7 @@ func (s *Service) Execute(ctx context.Context, who authz.Context, grantID ids.ID
 		return Result{OperationID: g.OperationID, Summary: resp.Receipt.ResponseSummary, Secret: secret}, nil
 	case commands.OutcomeReplay:
 		// 重放也按当前权限复核：已被撤权的人拿不到原结果。
-		if err := s.require(ctx, s.main, v, b.action, authz.Resource{ProjectID: b.project}); err != nil {
+		if err := s.requireCommand(ctx, s.main, v, b, cmd); err != nil {
 			return Result{}, err
 		}
 		return Result{OperationID: resp.Receipt.OperationID, Replayed: true, Summary: resp.Receipt.ResponseSummary}, nil
