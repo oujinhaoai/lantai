@@ -1900,6 +1900,7 @@ const (
 	SensitiveRequestActionIdentityRegisterPrincipal SensitiveRequestAction = "identity.register_principal"
 	SensitiveRequestActionIdentityRevokeCredential  SensitiveRequestAction = "identity.revoke_credential"
 	SensitiveRequestActionIdentityRevokeProjectRole SensitiveRequestAction = "identity.revoke_project_role"
+	SensitiveRequestActionIdentitySetProjectPolicy  SensitiveRequestAction = "identity.set_project_policy"
 )
 
 // Valid indicates whether the value is a known member of the SensitiveRequestAction enum.
@@ -1922,6 +1923,8 @@ func (e SensitiveRequestAction) Valid() bool {
 	case SensitiveRequestActionIdentityRevokeCredential:
 		return true
 	case SensitiveRequestActionIdentityRevokeProjectRole:
+		return true
+	case SensitiveRequestActionIdentitySetProjectPolicy:
 		return true
 	default:
 		return false
@@ -6864,7 +6867,7 @@ type RunnerTaskSelection string
 // RunnerTaskType defines model for RunnerTask.Type.
 type RunnerTaskType string
 
-// SensitiveRequest Closed identity command JSON matches the selected core action. Backup actions accept BackupApproval only in challenges; submit the verified grant through the backup route, never identity/commands. Challenge can reuse operation_id; execute requires grant_id and forbids operation_id. No generic action dispatch.
+// SensitiveRequest Closed identity command JSON matches the selected core action. Backup actions accept BackupApproval only in challenges; submit the verified grant through the backup route, never identity/commands. Challenge can reuse operation_id; execute requires grant_id and forbids operation_id. No generic action dispatch. identity.set_project_policy accepts only project_id, key personal.readers, change add_self or remove_self, and positive expected_project_revision from identity members. Only the authenticated human can be added or removed. Challenge, execution and receipt replay require the caller's own CLI session, current project membership and policy management permission. Execution requires a fresh HumanGrant.
 type SensitiveRequest struct {
 	Action  SensitiveRequestAction `json:"action"`
 	Command map[string]interface{} `json:"command"`

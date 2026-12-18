@@ -5924,7 +5924,7 @@ components:
       type: object
     SensitiveRequest:
       additionalProperties: false
-      description: Closed identity command JSON matches the selected core action. Backup actions accept BackupApproval only in challenges; submit the verified grant through the backup route, never identity/commands. Challenge can reuse operation_id; execute requires grant_id and forbids operation_id. No generic action dispatch.
+      description: Closed identity command JSON matches the selected core action. Backup actions accept BackupApproval only in challenges; submit the verified grant through the backup route, never identity/commands. Challenge can reuse operation_id; execute requires grant_id and forbids operation_id. No generic action dispatch. identity.set_project_policy accepts only project_id, key personal.readers, change add_self or remove_self, and positive expected_project_revision from identity members. Only the authenticated human can be added or removed. Challenge, execution and receipt replay require the caller's own CLI session, current project membership and policy management permission. Execution requires a fresh HumanGrant.
       properties:
         action:
           enum:
@@ -5937,6 +5937,7 @@ components:
             - identity.revoke_credential
             - identity.grant_project_role
             - identity.revoke_project_role
+            - identity.set_project_policy
           type: string
         command:
           additionalProperties: true

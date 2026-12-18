@@ -33,11 +33,13 @@ func (h *Handler) identityRoutes(m *http.ServeMux) {
 	h.route(m, "POST /api/v1/identity/factor/confirm", false, h.confirm)
 }
 
-func parseSensitive(in SensitiveRequest) (identity.Command, error) {
+func parseSensitive(in SensitiveRequest, actor ids.ID) (identity.Command, error) {
 	var command identity.Command
 	switch in.Action {
 	case identity.ActBackupStart, identity.ActBackupResume, identity.ActBackupSchedule, identity.ActBackupExport:
 		command = &identity.ApproveBackup{}
+	case identity.ActSetProjectPolicy:
+		command = identity.NewSelfPersonalReader(actor)
 	case identity.ActRegisterPrincipal:
 		command = &identity.RegisterPrincipal{}
 	case identity.ActIssueCredential:
@@ -83,7 +85,7 @@ func (h *Handler) challenge(w http.ResponseWriter, r *http.Request, who authz.Co
 	if in.GrantID != "" {
 		return invalid("a challenge request does not take a grant")
 	}
-	c, err := parseSensitive(in)
+	c, err := parseSensitive(in, who.PrincipalID)
 	if err != nil {
 		return err
 	}
@@ -130,7 +132,7 @@ func (h *Handler) executeIdentity(w http.ResponseWriter, r *http.Request, who au
 	if !in.GrantID.Valid() || in.OperationID != "" {
 		return invalid("execution requires grant_id; operation is fixed by the grant")
 	}
-	c, err := parseSensitive(in)
+	c, err := parseSensitive(in, who.PrincipalID)
 	if err != nil {
 		return err
 	}

@@ -187,6 +187,31 @@ CLI 不自行确认 HumanGrant。管理员显式完成三步：
 
 新成员使用 `session setup --credentials-file setup.json --session-file session.json`（私有 JSON 含 name/code），然后 `identity enroll --secret-file enrollment.json`、`identity password --credentials-file password.json`、`identity confirm --credentials-file code.json --secret-file recovery.json`。含 TOTP seed、配置 URI、恢复码或一次性凭据的完整响应只保存至指定私有文件，不输出到终端。已有秘密输出文件不被覆盖。发生响应丢失时应对账，不自动重新签发一次性秘密。
 
+### 个人素材读取名单
+
+项目的 `personal.readers` 默认为空。读取标为 `personal` 的素材时，项目成员资格、会话读取范围和该名单同时生效。项目所有者或兼任项目成员的系统管理员只能通过本人的 CLI 会话加入或退出名单。发起挑战、执行命令和重放回执时均复核 CLI 会话、项目成员资格和策略管理权限。**变更影响整个项目，包括以后新增的个人素材。** 它保留其他读者和素材原有的用途、来源及分发限制。
+
+用 `login` 创建仅限目标项目的本人会话，`--input` 选择 `read`、`admin` 和 `self`。登录时不要传 `purpose` 或 `model`。下列命令沿用已配置的 `LANTAI_SERVER` 和私有会话文件 `LANTAI_SESSION`。
+
+1. 运行 `lantai whoami` 核对本人和项目。运行 `lantai identity members --project PROJECT_ID`，取响应顶层的 `revision` 作为项目访问控制修订。它与资产版本号、项目著录修订及策略行修订相互独立。
+2. 将下面的 `project_id` 和示例值 `7` 替换为实际值，保存为 `command.json`。运行 `lantai identity challenge --input command.json`。核对服务端返回的完整摘要、目标账号、项目、操作方向和修订。仅本人可继续批准。
+3. 按上节的 `identity verify` 和 `identity execute` 流程使用新的动态码及相同命令。执行请求只在顶层加入 `grant_id`。同一请求的响应丢失时保留原幂等键。若项目访问控制修订变化，重新核对项目后再发起授权。
+4. 用 `show --asset ASSET_ID --version VERSION_ID` 和 `pull --asset ASSET_ID --version VERSION_ID --purpose archive_review --directory EMPTY_DIR` 验证可见性及归档提取。需要退出名单时，读取新修订，再用 `remove_self` 重新申请本人授权。撤销不删除已下载到本地的文件。
+
+```json
+{
+  "action": "identity.set_project_policy",
+  "command": {
+    "project_id": "PROJECT_ID",
+    "key": "personal.readers",
+    "change": "add_self",
+    "expected_project_revision": 7
+  }
+}
+```
+
+此接口仅接受 `personal.readers` 的 `add_self` 和 `remove_self`。服务端从已认证会话绑定主体，拒绝指定其他人、提交整份名单或修改别的策略。未接入本命令的旧服务端会拒绝动作。
+
 ## 验证边界
 
 包测试覆盖同源凭据保护、拒绝重定向、URL/凭据脱敏、私有文件、并发状态锁、连接池隔离、取消、分片丢响应、同键提交对账、Range 中断续传、摘要失败、目标路径约束、稳定退出码和条件更新。真实服务闭环由服务集成测试负责；这些开发测试不替代独立 TEST 卡要求的 1 GiB 压测、100 次接口 p95 或 Linux/macOS/Windows 实机行为证据。交叉编译只证明编译兼容。
