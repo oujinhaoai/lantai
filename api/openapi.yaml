@@ -5690,6 +5690,16 @@ components:
     ProjectView:
       additionalProperties: false
       properties:
+        personal_read:
+          description: Only on getProject. Current session's personal.read decision for this project, independent of asset existence. Not a grant for any version or purpose. Missing means unknown.
+          type: object
+          additionalProperties: false
+          required: [allowed, guidance]
+          properties:
+            allowed:
+              type: boolean
+            guidance:
+              type: string
         created_at:
           $ref: ../schemas/common/v1/defs.schema.json#/$defs/timestamp
         created_by:

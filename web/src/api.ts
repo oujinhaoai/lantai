@@ -21,6 +21,7 @@ export interface Identity {
 }
 export interface Project {
   project_id: string;
+  personal_read?: { allowed: boolean; guidance: string };
   key: string;
   state: string;
   description: {

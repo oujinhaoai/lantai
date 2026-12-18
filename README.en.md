@@ -17,7 +17,7 @@ The name comes from Lantai, an imperial archive in the Han dynasty. Agents act a
 
 [Isolated recovery drills](docs/contracts/recovery-drill.md) use a separate `serve-drill` entry for a recovered local copy. The formal restore latch stays intact, so the source may remain online without claiming shutdown or reconciliation of changes after capture. External execution, backups and automatic scheduling stay disabled; drill data cannot be promoted directly into a production takeover.
 
-Project owners and system administrators who are project members can [confirm their own addition to or removal from the project’s personal readers list](docs/contracts/client.md#个人素材读取名单) through the CLI. A role alone does not grant access to personal assets.
+Open a project under My Projects, run `lantai project show --name PROJECT_KEY`, or call MCP `project_read` to check the current session’s permission to read personal assets and see what to do next. Project owners and system administrators who are project members can [confirm their own addition to or removal from the project’s personal readers list](docs/contracts/client.md#个人素材读取名单) through the CLI. A role alone does not grant access to personal assets.
 
 ## Project status
 

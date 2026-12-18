@@ -88,6 +88,8 @@ func TestWebBrowserFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.sudo(&identity.SetProjectRole{ProjectID: empty.ProjectID, PrincipalID: e.admin.Context.PrincipalID, Role: identity.RoleViewer, ExpectedRevision: rev, Grant: true})
+	// A project with no assets can still allow personal reads.
+	e.sudo(&identity.SetPolicy{ProjectID: empty.ProjectID, Key: "personal.readers", Value: mustJSON([]string{string(e.admin.Context.PrincipalID)})})
 	baseProject := e.project
 	mediaProject, err := e.catalog.CreateProject(t.Context(), catalog.ProjectRequest{Who: e.admin.Context, IdempotencyKey: e.key(), Key: "preview-lab", Name: "预览实验室"})
 	if err != nil {

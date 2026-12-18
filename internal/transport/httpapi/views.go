@@ -40,8 +40,14 @@ type CreateProjectRequest struct {
 	Summary     string `json:"summary,omitempty"`
 }
 
+type PersonalReadView struct {
+	Allowed  bool   `json:"allowed"`
+	Guidance string `json:"guidance"`
+}
+
 type ProjectView struct {
 	ProjectID          ids.ID                     `json:"project_id"`
+	PersonalRead       *PersonalReadView          `json:"personal_read,omitempty"`
 	Key                string                     `json:"key"`
 	State              commit.ProjectState        `json:"state"`
 	OperationID        ids.ID                     `json:"operation_id,omitempty"`

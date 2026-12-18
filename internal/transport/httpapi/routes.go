@@ -304,7 +304,15 @@ func (h *Handler) project(w http.ResponseWriter, r *http.Request, who authz.Cont
 		return err
 	}
 	etag(w, p.Description.Revision)
-	return respond(w, 200, projectView(p, full))
+	out := projectView(p, full)
+	guidance := "请联系项目负责人核对当前账号和会话范围。"
+	if p.PersonalReadAllowed {
+		guidance = "请按实际用途读取固定版本，下载时仍会核验素材权利和用途限制。"
+	} else if who.PrincipalKind == authz.Human && who.DelegatedBy == "" {
+		guidance = "请先向项目负责人核对权限。项目所有者或兼任项目成员的系统管理员可通过 CLI 申请，用本人动态码确认。授权涵盖本项目现有和未来的全部个人素材。"
+	}
+	out.PersonalRead = &PersonalReadView{Allowed: p.PersonalReadAllowed, Guidance: guidance}
+	return respond(w, 200, out)
 }
 func (h *Handler) types(w http.ResponseWriter, _ *http.Request, _ authz.Context) error {
 	items := make([]map[string]any, 0, len(manifest.Types))

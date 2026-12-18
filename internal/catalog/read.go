@@ -105,7 +105,16 @@ func (s *Service) GetProject(ctx context.Context, who authz.Context, key string)
 	if err != nil {
 		return Project{}, err
 	}
-	return Project{Project: p, Description: d}, nil
+	// Use the same security guard and policy decision as asset reads. Never
+	// inspect assets or infer this permission from a project role.
+	personal, err := s.authz.Authorize(ctx, who, ActionPersonalRead, authz.Resource{ProjectID: p.ProjectID, Kind: "project", ID: p.ProjectID})
+	if err != nil {
+		return Project{}, err
+	}
+	if !personal.Allowed && personal.Code != errcode.Forbidden {
+		return Project{}, personal.Err()
+	}
+	return Project{Project: p, Description: d, PersonalReadAllowed: personal.Allowed}, nil
 }
 
 type ProjectPage struct {
@@ -204,7 +213,7 @@ func (s *Service) GetAsset(ctx context.Context, who authz.Context, assetID ids.I
 		return AssetInfo{}, err
 	}
 	if d.Sensitivity == "personal" {
-		decision, err := s.authz.Authorize(ctx, who, "personal.read", authz.Resource{ProjectID: a.ProjectID, Kind: "asset", ID: a.AssetID})
+		decision, err := s.authz.Authorize(ctx, who, ActionPersonalRead, authz.Resource{ProjectID: a.ProjectID, Kind: "asset", ID: a.AssetID})
 		if err != nil {
 			return AssetInfo{}, err
 		}

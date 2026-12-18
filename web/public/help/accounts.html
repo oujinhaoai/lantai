@@ -8,10 +8,13 @@
 <div class="search" role="search" hidden><label for="help-search">搜索全部帮助</label><div class="search-row"><input id="help-search" type="search" maxlength="120" placeholder="试试：恢复码、备份、项目权限" aria-controls="search-results" autocomplete="off"><button type="button" id="search-clear">清除</button></div><p class="search-hint">仅搜索通用手册，不会访问你的项目或发送输入。</p><section id="search-results" aria-label="搜索结果" hidden><p id="search-status" role="status" aria-live="polite"></p><ul id="search-list"></ul></section></div>
 <main id="content" tabindex="-1"><div class="page-meta"><span class="eyebrow">任务 04</span><span>文档核对 · 2026-10-21</span></div>
 <article><h1 id="创建项目与权限">创建项目与权限</h1>
-<p>目标：在网页创建一个合成项目，读懂服务器回执，再按职责分配访问权限。适用于 r10 核心与兼容管理网页；历史 rc.4 没有这些管理页面。先读本页，再到<a href="admin.html">五入口操作</a>，无需先运行 CLI。</p><details class="toc"><summary>本页目录</summary><ul><li><a href="#登录与会话范围">登录与会话范围</a></li><li><a href="#创建项目与阅读回执">创建项目与阅读回执</a></li><li><a href="#创建后看不到项目">创建后看不到项目</a></li><li><a href="#读取成员并授予所需角色">读取成员并授予所需角色</a></li><li><a href="#失败时停止与证据">失败时停止与证据</a></li></ul></details>
+<p>目标：在网页创建一个合成项目，读懂服务器回执，再按职责分配访问权限。适用于 r10 核心与兼容管理网页；历史 rc.4 没有这些管理页面。先读本页，再到<a href="admin.html">五入口操作</a>，无需先运行 CLI。</p><details class="toc"><summary>本页目录</summary><ul><li><a href="#登录与会话范围">登录与会话范围</a></li><li><a href="#核对个人素材读取权限">核对个人素材读取权限</a></li><li><a href="#创建项目与阅读回执">创建项目与阅读回执</a></li><li><a href="#创建后看不到项目">创建后看不到项目</a></li><li><a href="#读取成员并授予所需角色">读取成员并授予所需角色</a></li><li><a href="#失败时停止与证据">失败时停止与证据</a></li></ul></details>
 <h2 id="登录与会话范围">登录与会话范围</h2>
 <ol><li>在原 HTTPS 根页输入自己的“账户名称”“口令”“验证器动态码”。动态码只填登录框，不写入记录或截图。</li><li>普通查看直接点“登录并浏览”，本次只申请 self/read。</li><li>需要合成文件入藏或编辑时，明确勾选“素材写入与整理（迁移、工作集档案和信息编辑）”，本次另申请 ingest/organize。</li><li>获准的系统管理员进行项目、成员或整馆备份管理时，再勾选“管理员登录（含备份管理权限）”。创建项目时若要同时写入名称、类别和说明，也应选择写入与整理范围。</li><li>点击“登录并浏览”，确认首页问候的是本人。已登录的会话不会因后来分配角色而自动增加 scope；需要额外范围时退出后重新明确选择。</li></ol>
 <p>项目角色决定这个人在项目里可做什么；会话范围只收窄当前登录可用的能力。<strong>有角色仍需本次会话的写入范围；勾选写入范围也不会自动授予项目角色。</strong> 不建议为排障直接把所有人升为 owner。</p>
+<h2 id="核对个人素材读取权限">核对个人素材读取权限</h2>
+<p>从“我的项目”打开项目详情，查看项目标识下方的当前会话权限。空项目也会显示这条提示。权限变更后刷新页面重新核对。</p>
+<ul><li><strong>可读取</strong> 表示已通过项目的个人素材读取检查，下载固定版本时仍按实际用途核验。</li><li><strong>无权限</strong> 时先向项目负责人核对账号和会话范围。项目所有者和兼任项目成员的系统管理员可通过本人 CLI 会话核对项目、申请加入并使用新动态码确认。这项授权覆盖全项目现有和未来的个人素材，只能为本人办理。</li><li><strong>未确认</strong> 表示服务端未提供结果。请向项目负责人核对，不能从检索结果推断是否有个人素材。</li></ul>
 <h2 id="创建项目与阅读回执">创建项目与阅读回执</h2>
 <p>前提：本人具有系统管理员角色和相应会话范围。路径为“系统管理”→“项目与成员权限”→“创建项目”。</p>
 <ol><li>填入合成示例：“项目 key”=<code>manual-check-demo</code>，“名称”=<code>人工验收示例</code>，“项目类别”选择“合成试验”，“说明”填“仅用于合成验收”。示例 key 已存在时，先核对原回执，不把重名失败当作需要重复创建的理由。</li><li>点“核对创建请求”，在确认框核对 key、名称、类别和说明。可先“保存原请求诊断”到自己的私有验收目录，保留原请求和键。</li><li>点“确认执行”。展开“服务器操作回执”，按下表读取结果；按钮点击或确认框关闭本身不是成功证据。</li></ol>

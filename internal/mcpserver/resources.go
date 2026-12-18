@@ -43,7 +43,7 @@ func exactResourcePath(asset, version string) (string, error) {
 func (a *adapter) resourceTools(has func(string) bool) {
 	if has("projects") {
 		mcp.AddTool(a.s, &mcp.Tool{Name: "project_list", Description: "List authorized projects. Follow next_cursor, including empty pages; extra metadata is omitted in brief view.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, a.resourceList("projects"))
-		mcp.AddTool(a.s, &mcp.Tool{Name: "project_read", Description: "Read an authorized project by exact project key.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, _ *mcp.CallToolRequest, in struct {
+		mcp.AddTool(a.s, &mcp.Tool{Name: "project_read", Description: "Read an authorized project by exact project key. personal_read reports this session's project permission and guidance, independent of asset existence. Missing means unknown. Each use still requires authorization.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, _ *mcp.CallToolRequest, in struct {
 			Key  string `json:"key"`
 			View string `json:"view,omitempty"`
 		}) (*mcp.CallToolResult, any, error) {

@@ -38,6 +38,7 @@ const Module = "catalog"
 // 本模块使用的授权动作，登记在 identity 的权限矩阵中。
 const (
 	ActionRead             authz.Action = "catalog.read"
+	ActionPersonalRead     authz.Action = "personal.read"
 	ActionCreateAsset      authz.Action = "catalog.create_asset"
 	ActionPatchMetadata    authz.Action = "catalog.patch_metadata"
 	ActionPatchOwnMetadata authz.Action = "catalog.patch_own_metadata"

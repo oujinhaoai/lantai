@@ -11461,6 +11461,23 @@
           "operation_id": {
             "$ref": "#/components/schemas/Ulid"
           },
+          "personal_read": {
+            "additionalProperties": false,
+            "description": "Only on getProject. Current session's personal.read decision for this project, independent of asset existence. Not a grant for any version or purpose. Missing means unknown.",
+            "properties": {
+              "allowed": {
+                "type": "boolean"
+              },
+              "guidance": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "allowed",
+              "guidance"
+            ],
+            "type": "object"
+          },
           "project_id": {
             "$ref": "#/components/schemas/Ulid"
           },

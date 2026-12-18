@@ -89,6 +89,12 @@ func TestAgentResourceClients(t *testing.T) {
 		t.Fatal("fixture is not a normal Agent session", who)
 	}
 	call("project_list", map[string]any{"limit": 1}, false)
+	project := call("project_read", map[string]any{"key": e.project.Key}, false)
+	access, ok := project["personal_read"].(map[string]any)
+	guidance, _ := access["guidance"].(string)
+	if !ok || access["allowed"] != false || !strings.Contains(guidance, "项目负责人") || strings.Contains(guidance, "CLI") || strings.Contains(guidance, "add_self") {
+		t.Fatal("Agent owner must not receive personal access or human self-approval instructions")
+	}
 	call("resource_types", map[string]any{}, false)
 	call("project_members", map[string]any{"project_id": e.project.ProjectID, "limit": 1}, false)
 	in := client.PushInput{ProjectID: string(e.project.ProjectID), Slug: "agent/coverage", Content: client.ContentInput{AssetType: "doc", Files: []client.InputFile{{Path: "选择素材.txt", Role: "source"}}, Rights: json.RawMessage(`{"usage":"production","license":"LicenseRef-Owned","sensitivity":"normal"}`)}, Describe: json.RawMessage(`{"title":"Agent coverage","tags":["exact","café"],"extra":{"retained":1234567890123}}`)}

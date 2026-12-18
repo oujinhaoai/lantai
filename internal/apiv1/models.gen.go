@@ -6568,6 +6568,12 @@ type ProjectView struct {
 	// OperationId 服务端生成的 ULID，只接受 26 位大写 Crockford Base32 规范形式。
 	OperationId *Ulid `json:"operation_id,omitempty"`
 
+	// PersonalRead Only on getProject. Current session's personal.read decision for this project, independent of asset existence. Not a grant for any version or purpose. Missing means unknown.
+	PersonalRead *struct {
+		Allowed  bool   `json:"allowed"`
+		Guidance string `json:"guidance"`
+	} `json:"personal_read,omitempty"`
+
 	// ProjectId 服务端生成的 ULID，只接受 26 位大写 Crockford Base32 规范形式。
 	ProjectId Ulid   `json:"project_id"`
 	State     string `json:"state"`
