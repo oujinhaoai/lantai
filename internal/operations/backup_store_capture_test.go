@@ -146,14 +146,41 @@ func TestOnlineIncrementalCapacityAndUnknownState(t *testing.T) {
 		t.Fatal(err)
 	}
 	second, err := i.CaptureBackupStore(ctx, store, opts, syntheticCaptureKey)
-	if err == nil || second.State != "incomplete" || second.Reason != "object_unverified" {
+	if err == nil || second.State != "refused" || second.Reason != "store_unresolved" || second.BackupID != "" {
 		t.Fatal("unverified object accepted or repaired", second, err)
 	}
-	assertCaptureUnpublished(t, ctx, store, second.BackupID)
+	review, blocked, e := ReconcileBackupStore(ctx, store)
+	if e != nil || !blocked || len(review) != 1 || review[0].BackupID != first.BackupID || review[0].State != "unverified" {
+		t.Fatal("corrupt previous point not fenced", review, blocked, e)
+	}
 	still, err := os.ReadFile(object)
 	if err != nil || string(still) != string(original) {
 		t.Fatal("capture changed corrupt shared object", err)
 	}
+	t.Run("untrusted object outside previous manifest", func(t *testing.T) {
+		dir := syntheticStoreDir(t)
+		a, err := i.CaptureBackupStore(ctx, dir, opts, syntheticCaptureKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum, _ := backupBlob(t, i, []byte("second"))
+		name := filepath.Join(dir, "objects", sum)
+		if err = os.WriteFile(name, []byte("broken"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		b, err := i.CaptureBackupStore(ctx, dir, opts, syntheticCaptureKey)
+		if err == nil || b.State != "incomplete" || b.Reason != "object_unverified" {
+			t.Fatal("untrusted reuse candidate accepted", b, err)
+		}
+		assertCaptureUnpublished(t, ctx, dir, b.BackupID)
+		if got, e := os.ReadFile(name); e != nil || string(got) != "broken" {
+			t.Fatal("untrusted candidate overwritten")
+		}
+		points, blocked, e := ReconcileBackupStore(ctx, dir)
+		if e != nil || !blocked || len(points) != 2 || points[0].BackupID != a.BackupID || points[0].State != "complete" || points[1].BackupID != b.BackupID || points[1].State != "incomplete" {
+			t.Fatal("failed reuse changed prior evidence", points, e)
+		}
+	})
 }
 
 func assertCaptureUnpublished(t *testing.T, ctx context.Context, store string, id ids.ID) {
@@ -227,4 +254,92 @@ func TestOnlineIncrementalInterruptionBeforePublish(t *testing.T) {
 	}
 	assertCaptureUnpublished(t, t.Context(), store, ids.ID(id))
 	t.Log("SIGKILL after staged COMPLETE: no canonical point and export refused")
+}
+
+func TestOnlineIncrementalOriginalPointFence(t *testing.T) {
+	i := backupInstance(t)
+	options := syntheticCaptureOptions()
+	maintenance, err := i.Maintain(t.Context(), "backup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer maintenance.End()
+	ctx := maintenance.Context()
+	store := syntheticStoreDir(t)
+	backupBlob(t, i, []byte("common"))
+	a, err := i.CaptureBackupStore(ctx, store, options, syntheticCaptureKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sha, _ := backupBlob(t, i, []byte("new-only"))
+	b, err := i.CaptureBackupStore(ctx, store, options, syntheticCaptureKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding, err := readStoreBinding(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := loadCaptureHistory(store, binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Recreate the durable record present just before publication. The
+	// application test also kills a real worker on both sides of rename.
+	h.Points[1].State = "publication_unconfirmed"
+	if err = h.save(store); err != nil {
+		t.Fatal(err)
+	}
+	refuse := func() {
+		t.Helper()
+		if r, e := i.CaptureBackupStore(ctx, store, options, syntheticCaptureKey); e == nil || r.BackupID != "" || r.State != "refused" {
+			t.Fatal("allocated replacement", r, e)
+		}
+	}
+	refuse()
+	check := func(blocked bool) {
+		t.Helper()
+		review, stop, e := ReconcileBackupStore(ctx, store)
+		if e != nil || stop != blocked || len(review) != 2 || review[0].BackupID != a.BackupID || review[0].State != "complete" || review[1].BackupID != b.BackupID || (review[1].State == "complete") == blocked {
+			t.Fatal("lost original points", review, e)
+		}
+	}
+	object := filepath.Join(store, "objects", sha)
+	// Keep the held object inside a separate private synthetic directory.
+	held := filepath.Join(syntheticStoreDir(t), "held")
+	if err = os.Rename(object, held); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+	refuse()
+	if err = os.Rename(held, object); err != nil {
+		t.Fatal(err)
+	}
+	unknown := filepath.Join(store, "points", ".capture-unrelated")
+	if err = os.Mkdir(unknown, 0700); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+	if err = os.Rename(unknown, filepath.Join(syntheticStoreDir(t), "held")); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+	check(false)
+	// No implicit capture and no recovery from a missing/altered journal.
+	journal := filepath.Join(store, captureJournal)
+	if err = os.Rename(journal, filepath.Join(syntheticStoreDir(t), "history")); err != nil {
+		t.Fatal(err)
+	}
+	refuse()
+	if _, stop, e := ReconcileBackupStore(ctx, store); e == nil || !stop {
+		t.Fatal("missing journal inferred from directory order")
+	}
+	h.Binding.KeyID = ids.New()
+	if err = h.save(store); err != nil {
+		t.Fatal(err)
+	}
+	refuse()
+	if _, stop, e := ReconcileBackupStore(ctx, store); e == nil || !stop {
+		t.Fatal("wrong source binding accepted")
+	}
 }

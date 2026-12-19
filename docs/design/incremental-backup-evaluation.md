@@ -67,7 +67,7 @@ lantai backup-verify -backup <private-export-dir>/point.lantai
 - 从现有 T08 一致点冻结四库、可变文件、捕获水位与完整 CAS 清单。全程持有维护屏障及实例备份锁，仍读取并哈希源 CAS；不先生成全量 CAS 快照或完整包，不承诺缩短停顿。该入口没有可在屏障外继续读取源的续传路径，因此不新增、提前释放或修改普通 backup pin，也不写普通备份回执、不确认事件裁剪用的备份水位。
 - 复用现有共享根和点布局。同实例、恢复代次及实际恢复材料绑定不变；只复用读回 SHA-256 和大小均正确的私有不可变对象。新对象独立复制、刷盘、无覆盖安装和读回。四库、可变文件及恢复材料仍是逐点完整。共享根必须是独立、属主私有的本机持久目录；本切片不处理不可信的同属主并发改盘。
 - 在专用根的 `points/.capture-*` 准备，仅冻结非 CAS 条目用于原校验器。核验 v1 内外清单、四库及全部字节，回读重建完整包摘要，写入暂存 `COMPLETE`，刷盘后无覆盖改名为正式点并同步父目录。改名前的失败、中断或取消不会让点可导出；改名后父目录同步错误单列 `publication_unconfirmed`（已有完整字节可能可见，持久化未确认）。未知、未完成的点或不可信的待复用对象阻止新捕获，保留现场；没有自动重采、提升暂存、退役、清理共享对象或 GC。仅删除本次验证已结束的非 CAS 临时副本。
-- 聚合回执区分 `refused`、`incomplete`、`publication_unconfirmed`、`complete`，报告最近容量检查阶段、已知可用与所需字节、配置保留量、待写逻辑字节预算、CAS 新写/复用及完整导出大小。准入、冻结前、安装前及发布前检查容量；未知或不足均停止。估计不是空间预留，也不是物理分配量；恢复前独立导出另需完整包的空间。历史完成标记不等于每次复验旧点的全部对象。
+- 聚合回执区分 `refused`、`incomplete`、`publication_unconfirmed`、`complete`，报告最近容量检查阶段、已知可用与所需字节、配置保留量、待写逻辑字节预算、CAS 新写/复用及完整导出大小。准入、冻结前、安装前及发布前检查容量；未知或不足均停止。估计不是空间预留，也不是物理分配量；恢复前独立导出另需完整包的空间。新增捕获和显式对账都会流式重验历史点的全部依赖，历史越长，校验成本越高。
 - 正式点不依赖其他点的清单，不是物理自包含副本。用现有 `backup-store export` 从每点获得标准 `lantai.recovery-package/v1` 后，可脱离源实例和整个共享根按原恢复协议恢复；恢复会轮换密钥、失效旧身份，并停在原对账门闩。回执中的包敏感性与原完整包相同。
 
 ```sh
@@ -75,7 +75,13 @@ go test -race -count=1 -v -tags lantai_incremental_experiment \
   ./internal/operations ./internal/application -run '^TestOnlineIncremental'
 ```
 
-覆盖合成 A/B 已安装对象复用、独有对象及可变文件字节、包独立导出与冷恢复、容量不足/未知、已存在对象损坏、取消及实际进程强杀于发布前。此范围不打开生产增量入口；生产控制与续传协议、完整掉电/文件系统矩阵、实际满盘/热拔盘、NAS、吞吐/RPO/RTO、自动保留及独立现场验收仍未覆盖。
+覆盖合成 A/B 已安装对象复用、独有对象及可变文件字节、包独立导出与冷恢复、容量不足/未知、对象损坏或缺失、取消和重复对账。`TestOnlineIncrementalRestartReconciliation` 分别在 B 分配原 ID 后、暂存完成后、正式改名但尚未同步父目录时强杀子进程。父进程隔离整个源目录，重新读盘对账，核对原 A/B 身份、无替代点，导出 A 并在共享根也被移走后冷恢复 A。损坏独立包会撤销该包的验证状态。此范围不打开生产增量入口；生产控制与续传协议、完整掉电/文件系统矩阵、实际满盘/热拔盘、NAS、吞吐/RPO/RTO、自动保留及独立现场验收仍未覆盖。
+
+## 实验捕获中断后的对账
+
+专用共享根内的私有 `capture-history.json` 只供带标签的合成实验使用。在 `store.lock` 下先持久记录原捕获 ID，再创建暂存目录。改名前记录已核实的完整包摘要和长度，正式改名并同步父目录后才记完成。记录按分配顺序绑定实例、恢复代次与密钥身份，最多 1000 点。实验不接管缺少历史的旧根，也不会按文件名或时间推断最新点。原有离线导出与独立包格式不变。
+
+`reconcile` 只认原 ID 的正式目录。它核验完成标记、包头、身份、清单与对象，重建整包摘要，检查点目录和共享根中有无未知项。改名前中断的点显示 `incomplete`，不提升暂存目录。改名后仍为 `publication_unconfirmed` 的点，须在核验通过且重新同步父目录后才补记完成。曾经完成但现在无法核验的点显示 `unverified`。`shared_unresolved` 记录共享仓是否存在未决项，`capture_stopped` 也涵盖主动隔离源。未决状态阻止新捕获，仍允许显式导出可核验的旧点。对账不会读取活动源、自动重采、删除或导出。
 
 ## 合成 A/B/C 与手动管理验证
 
@@ -91,9 +97,9 @@ go test -c -tags lantai_incremental_experiment -o "$TMPDIR/lantai-incremental-la
 "$TMPDIR/lantai-incremental-lab.test" -test.v -test.run '^TestOnlineIncrementalManualLab$' -lantai-incremental-lab
 ```
 
-从 stdin 手动输入 `status`、`capture A`、`capture B`、`capture C`、`isolate-source`、`export A`、`export B`、`export C`、`isolate-store`、`restore A`、`restore B`、`restore C`、`status`、`quit`，每行一个。只能操作该进程新建的私有合成目录；不接受任何路径或实例参数，无后台队列、恢复接管、租约、定时或删除功能。捕获失败停止后续捕获，不自动换点；之前已完成的点仍可在隔离源后显式导出。状态是本进程的独立验证记录，不是普通任务、下载授权或跨重启回执；测试退出后其临时文件由测试框架回收。
+从 stdin 手动输入 `status`、`capture A`、`capture B`、`capture C`、`reconcile`、`isolate-source`、`export A`、`export B`、`export C`、`reconcile`、`isolate-store`、`restore A`、`restore B`、`restore C`、`status`、`quit`，每行一个。只能操作该进程新建的私有合成目录；不接受任何路径或实例参数，无后台队列、恢复接管、租约、定时或删除功能。捕获失败停止后续捕获，不自动换点；之前已完成的点仍可在隔离源后显式导出。`reconcile` 从实验目录重建点记录。跨进程重启由上述强杀测试覆盖，手动入口每次启动仍创建新目录。临时文件由测试框架回收。
 
-- `capture.state=complete` 只表示共享点已完成；`export.state=exported` 表示独立 v1 包已回读验证。只有实际冷恢复并逐件校验后，`cold_restore_gate` 才记录 `reconciliation_required`，并不表示已对账、获准接管或恢复上线。
+- `shared_complete` 和 `last_verified_shared_id` 反映最近一次捕获或对账核验过的共享点。`independent_package_verified` 和 `last_verified_independent_id` 单列已核验的独立包。只有匹配原 ID、长度、整包摘要及样本清单的独立 v1 包才计入。对账、`status` 和冷恢复前重新核验独立包。只有实际冷恢复并逐件校验后，`cold_restore_gate` 才记录 `reconciliation_required`，并不表示已对账、获准接管或恢复上线。
 - 回执给出各步实际耗时（捕获不计合成样本生成）、共享根和对象库常规文件的逻辑/`st_blocks × 512` 增量、完整导出文件逻辑大小和该文件报告的分配。后者不是整个卷的物理耗用或设备写入量：不计目录、临时峰值、共享 extent、快照和写放大。
 - 捕获中的源 CAS 清单哈希字节及新对象复制流字节单列；应用深度 FSCK 还会读取源 CAS，须按该核查路径单独核算，不是操作系统磁盘 I/O 观测。组包摘要只流式写入计数丢弃端（核对字节量与整包相同），捕获不创建临时/最终完整包；仅显式导出走原完整临时包、回读与原子发布。
 
