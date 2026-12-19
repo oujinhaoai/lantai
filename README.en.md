@@ -25,7 +25,7 @@ The project is in **early development**. The Go project and the shared contracts
 
 The M1 deliverables for T05/T06 are task, flow, and execution contracts, state rules, static interface stubs, and positive/negative examples; the M2 T05 task and flow services are now implemented internally (see below). T07 provides real REST and thin CLI workflows: session authentication, project/type discovery, resumable upload and idempotent commit, exact-version retrieval and download, conditional metadata updates, search, and operation status. `lantai serve` statically assembles the real modules with separate internal API/transfer listeners, a merged development mode, and local-only operations endpoints; JSON and file traffic use separate connection pools.
 
-Administrators can [inspect and retry the same backup](docs/contracts/backup-clients.md#原任务的发布与下载诊断) with `backups show` and `backups download`. The browser can compare a local file size.
+Administrators can [inspect and retry the same backup](docs/contracts/backup-clients.md#原任务的发布与下载诊断) with `backups show` and `backups download`. The browser can compare a local file size. The [one-shot audition sample](docs/design/production-next-slices.md#在隔离实例运行试音样例) uses three synthetic tones to demonstrate explicit selection, pinned versions, current usage checks and a working-copy audit.
 
 Remote CLI `download-link` / `backups download-link` and stdio MCP `resource_download_link` / `backup_download_link` expose expiring download descriptors (URL, digest, size, expiry and required headers). Downloads remain bound to the original session; complete backups additionally require an exact-package approval from a human administrator. See [download links](docs/contracts/download-links.md).
 

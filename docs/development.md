@@ -42,6 +42,7 @@
 | REST 与 CLI 纵向联调（merged / split、身份管理、提交丢响应后重启恢复） | `go test -run 'TestRemoteCLIStorage\|TestRemoteIdentityAdministration' -v ./tests/integration/` |
 | HTTPS 客户端 1 GiB 上传/下载双向中断续传 | `LANTAI_TEST_LARGE_MB=1024 go test -run TestRemoteResumableTransfer -v ./tests/integration/` |
 | 备份发布失败、原任务下载中断与恢复 | `go test -race -count=1 -run 'TestOnlineBackupResumesVerifiedPackageStage\|TestBackupDeliveryInterruptAndResume\|TestDownloadLinksCLIAndMCPToIsolatedRestore' ./internal/application ./internal/cli ./tests/integration`，见[诊断与续办](contracts/backup-clients.md#原任务的发布与下载诊断) |
+| 一镜头三份合成试音（Python 3 与真实 CLI） | `go test -count=1 -run '^TestShotAuditionCLI$' ./tests/integration`，见[隔离样例](design/production-next-slices.md#在隔离实例运行试音样例) |
 | 只读诊断数据根 | `go run ./cmd/lantai doctor -home <数据根> [-json]` |
 | 应用待执行的迁移 | `go run ./cmd/lantai migrate -home <数据根> -backup <完整备份>` |
 | 完整包离线聚合诊断 | `go run ./cmd/lantai backup-package-status -snapshot <selected-complete-snapshot-directory>`；[诊断与续传](recovery-package.md) |
