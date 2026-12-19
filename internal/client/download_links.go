@@ -74,6 +74,7 @@ func (c *Client) BackupDownloadLink(ctx context.Context, job string, in BackupDo
 	}
 	var v struct {
 		Token     string    `json:"download_token"`
+		Range     bool      `json:"range"`
 		ExpiresAt time.Time `json:"expires_at"`
 		URL       string    `json:"url"`
 		Package   struct {
@@ -91,7 +92,7 @@ func (c *Client) BackupDownloadLink(ctx context.Context, job string, in BackupDo
 	if v.URL != path || !digest.ValidHex(v.Token) || v.Package.SHA256 != in.SHA256 || v.Package.Size < 0 || v.ExpiresAt.IsZero() {
 		return Response{}, errors.New("client: invalid backup download descriptor")
 	}
-	return linkResponse(DownloadLink{URL: c.base.ResolveReference(&url.URL{Path: path}).String(), Method: "GET", Headers: map[string]string{"X-Lantai-Backup-Download": v.Token}, ExpiresAt: v.ExpiresAt, SHA256: v.Package.SHA256, Size: v.Package.Size, Path: "lantai-" + job + ".lantai", Range: true, SessionRequired: true, Sensitive: true})
+	return linkResponse(DownloadLink{URL: c.base.ResolveReference(&url.URL{Path: path}).String(), Method: "GET", Headers: map[string]string{"X-Lantai-Backup-Download": v.Token}, ExpiresAt: v.ExpiresAt, SHA256: v.Package.SHA256, Size: v.Package.Size, Path: "lantai-" + job + ".lantai", Range: v.Range, SessionRequired: true, Sensitive: true})
 }
 
 func backupLinkRequest(method, path string) bool {

@@ -75,9 +75,10 @@ type DownloadGrant struct {
 	Path   string `json:"path"`
 }
 type downloadState struct {
-	Origin string `json:"origin"`
-	SHA256 string `json:"sha256"`
-	Size   int64  `json:"size"`
+	BackupJob string `json:"backup_job,omitempty"`
+	Origin    string `json:"origin"`
+	SHA256    string `json:"sha256"`
+	Size      int64  `json:"size"`
 }
 
 // Download 恢复到 root 内的相对路径；中断字节保留于 .lantai-part，完整摘要
@@ -116,6 +117,14 @@ func (c *Client) downloadRoot(ctx context.Context, g DownloadGrant, root *os.Roo
 	if _, err := c.authorizedURL(g.URL); err != nil {
 		return err
 	}
+	return c.receiveDownload(ctx, g, root, relative, "", func(headers http.Header) (*http.Response, error) {
+		return c.transferRequest(ctx, http.MethodGet, g.URL, nil, 0, headers)
+	})
+}
+
+// Keep the resource /xfer/ allowlist and backup-only authentication separate.
+// The two transports share the pinned, locked, no-overwrite receiver.
+func (c *Client) receiveDownload(ctx context.Context, g DownloadGrant, root *os.Root, relative, job string, fetch func(http.Header) (*http.Response, error)) error {
 	name := filepath.FromSlash(relative)
 	if err := root.MkdirAll(filepath.Dir(name), 0700); err != nil {
 		return err
@@ -136,6 +145,12 @@ func (c *Client) downloadRoot(ctx context.Context, g DownloadGrant, root *os.Roo
 		if err != nil {
 			return err
 		}
+		if job != "" {
+			if err := checkBackupFile(file, existing); err != nil {
+				file.Close()
+				return err
+			}
+		}
 		same, err := checkFile(ctx, file, g.SHA256, g.Size)
 		file.Close()
 		if err != nil {
@@ -149,7 +164,7 @@ func (c *Client) downloadRoot(ctx context.Context, g DownloadGrant, root *os.Roo
 		return err
 	}
 	part, meta := name+".lantai-part", name+".lantai-download.json"
-	wanted := downloadState{Origin: c.Origin(), SHA256: g.SHA256, Size: g.Size}
+	wanted := downloadState{BackupJob: job, Origin: c.Origin(), SHA256: g.SHA256, Size: g.Size}
 	if st, err := root.Lstat(meta); err == nil {
 		if !st.Mode().IsRegular() {
 			return errors.New("client: download state must be a regular file")
@@ -225,6 +240,11 @@ func (c *Client) downloadRoot(ctx context.Context, g DownloadGrant, root *os.Roo
 	if err != nil {
 		return err
 	}
+	if job != "" {
+		if err := checkBackupFile(f, st); err != nil {
+			return err
+		}
+	}
 	offset := st.Size()
 	if offset > g.Size {
 		return errors.New("client: partial file exceeds expected size")
@@ -234,7 +254,7 @@ func (c *Client) downloadRoot(ctx context.Context, g DownloadGrant, root *os.Roo
 		if offset > 0 {
 			headers.Set("Range", fmt.Sprintf("bytes=%d-", offset))
 		}
-		res, err := c.transferRequest(ctx, http.MethodGet, g.URL, nil, 0, headers)
+		res, err := fetch(headers)
 		if err != nil {
 			return err
 		}
@@ -242,7 +262,7 @@ func (c *Client) downloadRoot(ctx context.Context, g DownloadGrant, root *os.Roo
 		if offset > 0 {
 			expected := fmt.Sprintf("bytes %d-%d/%d", offset, g.Size-1, g.Size)
 			if res.StatusCode != http.StatusPartialContent || res.Header.Get("Content-Range") != expected {
-				return errors.New("client: server did not honor the requested resume range")
+				return errResumeRange
 			}
 		} else if res.StatusCode != http.StatusOK {
 			return errors.New("client: unexpected download status")
@@ -278,6 +298,9 @@ func (c *Client) downloadRoot(ctx context.Context, g DownloadGrant, root *os.Roo
 		return err
 	}
 	if !match {
+		if job != "" {
+			return errcode.New(errcode.HashMismatch, "backup SHA-256 mismatch; preserve the partial and use a fresh target for the same package")
+		}
 		_ = f.Truncate(0)
 		_ = f.Sync()
 		return errcode.New(errcode.HashMismatch, "download digest mismatch; partial data was reset for a clean retry")

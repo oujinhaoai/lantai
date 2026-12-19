@@ -298,3 +298,13 @@
     min-width: 75px;
   }
 }
+.backup-local {
+  margin-top: 8px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.backup-local input {
+  display: block;
+  max-width: 100%;
+  margin-top: 8px;
+}

@@ -48,8 +48,30 @@ test("complete backup downloads and restores through the new-target wizard", asy
     .locator(".backup-history > li")
     .filter({ has: page.getByText(history.items[0].id, { exact: true }) });
   await row.getByRole("button", { name: "下载完整恢复包" }).click();
+  const approvals: { key?: string; body: unknown }[] = [];
+  await page.route("**/admin/backups/*/download-request", async (route) => {
+    approvals.push({
+      key: route.request().headers()["idempotency-key"],
+      body: route.request().postDataJSON(),
+    });
+    if (approvals.length === 1) {
+      const accepted = await route.fetch();
+      expect(accepted.status()).toBe(200);
+      await route.fulfill({ status: 504, body: "Gateway Timeout" });
+    } else await route.continue();
+  });
+  const { code: exportCode } = await fixture("code");
+  await page.getByLabel("确认操作的验证器动态码").fill(exportCode);
+  await page.getByRole("button", { name: "验证并执行" }).click();
+  await expect(page.getByRole("dialog")).toContainText("网关超时");
   const completed = page.waitForEvent("download");
-  await approve();
+  await page.getByRole("button", { name: "重试同一请求" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(
+    approvals.length === 2 &&
+      !!approvals[0].key &&
+      JSON.stringify(approvals[0]) === JSON.stringify(approvals[1]),
+  ).toBeTruthy();
   const download = await completed;
   await expect(
     page.getByRole("link", { name: "再次下载已批准的完整恢复包" }),
@@ -66,6 +88,18 @@ test("complete backup downloads and restores through the new-target wizard", asy
     history.items[0].package.sha256,
   );
 
+  await row.getByText("核对本地下载", { exact: true }).click();
+  const local = row.getByLabel("选择已保存的文件", { exact: false });
+  await local.setInputFiles({
+    name: "interrupted.lantai",
+    mimeType: "application/octet-stream",
+    buffer: bytes.subarray(0, 16),
+  });
+  await expect(row).toContainText("下载未完成");
+  await local.setInputFiles(path!);
+  await expect(row).toContainText("已落盘待校验");
+  await local.setInputFiles([]);
+  await row.getByText("核对本地下载", { exact: true }).click();
   await page.screenshot({
     path: testInfo.outputPath("backup-complete.png"),
     fullPage: true,

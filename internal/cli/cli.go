@@ -52,6 +52,8 @@ backups start/resume/schedule-set --input APPROVAL.json --idempotency-key KEY；
 backups history --explicit-completion --limit 20 --cursor JOB；逐页直到 complete。
 下载链接：download-link --asset ID --version ID --path FILE --purpose PURPOSE。
 backups download-link --id JOB --input APPROVAL.json --idempotency-key KEY；仍须本人管理员及精确包摘要的人类批准。
+backups download --id JOB --input APPROVAL.json --idempotency-key KEY --output FILE；同包同目标重试，落盘后另用 backup-verify 校验。
+backups show --id JOB [--output FILE]；核对原任务与本地大小，未确认完成不新建备份。
 管理档案：management prepare/save/revise/list/read/check/batch-create/batch-revise；prepare/batch-create --input SPEC --output PRIVATE_PLAN；save --input PRIVATE_PLAN --directory DIR --state ORIGINAL_STATE。batch-revise 另需原 --asset/--version 及核验 --directory。
 素材管理：asset profile/find | asset metadata plan/apply | asset workset plan/pull | asset import plan/apply/verify | asset references plan/copy/rollback；asset --help。
 SD 卡逐文件预检：asset import plan（card 输入），审阅后用原计划和 --approved-digest 执行 asset import apply。
@@ -241,6 +243,9 @@ func run(ctx context.Context, args []string) (client.Response, error) {
 		if token == "" && o.session != "" {
 			var saved sessionFile
 			if err = client.LoadState(o.session, &saved); err != nil {
+				if command == "backups" {
+					return client.Response{}, errors.New("client: cannot load private backup session")
+				}
 				return client.Response{}, err
 			}
 			if saved.Schema != "lantai.client-session/v1" || saved.Origin != c.Origin() {
@@ -517,7 +522,8 @@ func execute(ctx context.Context, c *client.Client, command, action string, o op
 		}
 		return c.Do(ctx, http.MethodGet, "/api/v1/admin/instance", nil, client.Options{})
 	case "backups":
-		return backupsCommand(ctx, c, action, o)
+		r, err := backupsCommand(ctx, c, action, o)
+		return r, backupCommandError(action, err)
 	case "pull":
 		return pull(ctx, c, o)
 	case "identity":

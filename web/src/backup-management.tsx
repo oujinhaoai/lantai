@@ -186,7 +186,11 @@ function errorText(code?: string) {
     );
     if (stage) {
       const reason = code.slice(`backup_package_stage_${stage}_`.length);
-      return `完整包${packageStages[stage]}失败：${packageReasons[reason] || reason}。原快照与未知临时文件不会自动删除；检查后按同一任务续传。`;
+      const next =
+        stage === "publish"
+          ? "完整包未发布。请保留原快照和临时包，修复后选择“续传此任务”。服务会复验并复用唯一匹配的包。"
+          : "尚未确认发布完成。保留原快照和临时文件，检查后按同一任务续传。";
+      return `完整包${packageStages[stage]}失败：${packageReasons[reason] || "原因未确认"}。${next}`;
     }
   }
   return code
@@ -218,6 +222,13 @@ export function canManageBackups(who: Identity) {
   );
 }
 function ErrorNotice({ error }: { error: unknown }) {
+  if (error instanceof APIError && [502, 504].includes(error.status)) {
+    return (
+      <div className="error" role="alert">
+        网关超时或上游无响应，结果未确认。请先刷新原任务和历史，保留原请求。下载未完成时重试同一包，无需新建备份。
+      </div>
+    );
+  }
   const reason =
     error instanceof APIError && error.code === "STORAGE_UNAVAILABLE"
       ? error.reason
@@ -233,6 +244,34 @@ function ErrorNotice({ error }: { error: unknown }) {
         <small>请求编号：{error.requestID}</small>
       )}
     </div>
+  );
+}
+function LocalPackage({ pack }: { pack: NonNullable<Job["package"]> }) {
+  const [size, setSize] = useState<number>();
+  return (
+    <details className="backup-local">
+      <summary>核对本地下载</summary>
+      <label>
+        选择已保存的文件（只比对大小，不上传）
+        <input
+          type="file"
+          onChange={(event) => setSize(event.currentTarget.files?.[0]?.size)}
+        />
+      </label>
+      <p role="status">
+        {size === undefined
+          ? "浏览器接管下载后，网页无法确认是否已落盘。"
+          : size < pack.size
+            ? "下载未完成。保留现有文件，重新下载此任务的完整包。"
+            : size > pack.size
+              ? "文件过大，与原包不符。请停止恢复并核对任务。"
+              : "已落盘待校验。大小相符，请核对 SHA-256 并运行 lantai backup-verify -backup FILE。"}
+      </p>
+      <p>
+        应为 {pack.size.toLocaleString()} 字节 · SHA-256{" "}
+        <code>{pack.sha256}</code>
+      </p>
+    </details>
   );
 }
 function JobFacts({ job }: { job: Job }) {
@@ -316,6 +355,7 @@ export function BackupManagement({
     url: string;
     name: string;
     expires: string;
+    range: boolean;
   }>();
   useEffect(() => {
     if (!downloadReady) return;
@@ -632,15 +672,28 @@ export function BackupManagement({
         if (alive.current) setPending({ ...submitted, grantID });
       }
       setCode("");
-      const result = await request<{ url?: string; expires_at?: string }>(
-        submitted.path,
-        {
-          method: submitted.method,
-          headers: { "Idempotency-Key": submitted.key },
-          body: JSON.stringify({ ...submitted.body, grant_id: grantID }),
-        },
-      );
+      const result = await request<{
+        url?: string;
+        expires_at?: string;
+        range?: boolean;
+        package?: Job["package"];
+      }>(submitted.path, {
+        method: submitted.method,
+        headers: { "Idempotency-Key": submitted.key },
+        body: JSON.stringify({ ...submitted.body, grant_id: grantID }),
+      });
       if (alive.current) {
+        if (
+          submitted.action === "identity.backup_export" &&
+          (result.url !==
+            `${root}/${encodeURIComponent(String(submitted.command.job_id))}/package` ||
+            !result.package ||
+            result.package.sha256 !== submitted.command.package_sha256 ||
+            !result.expires_at ||
+            !(Date.parse(result.expires_at) > Date.now()))
+        ) {
+          throw new APIError("INVALID_RESPONSE", 200);
+        }
         dismissConfirmation(true);
         if (submitted.action === "identity.backup_schedule") {
           dirtyRef.current = false;
@@ -649,20 +702,19 @@ export function BackupManagement({
         } else if (submitted.action === "identity.backup_export") {
           const link = document.createElement("a");
           const expected = `${root}/${encodeURIComponent(String(submitted.command.job_id))}/package`;
-          link.href = result.url === expected ? result.url : expected;
+          link.href = expected;
           link.download = `lantai-${String(submitted.command.job_id)}.lantai`;
           setDownloadReady({
             url: expected,
             name: link.download,
-            expires:
-              result.expires_at ||
-              new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+            expires: result.expires_at!,
+            range: result.range === true,
           });
           document.body.append(link);
           link.click();
           link.remove();
           setNotice(
-            "完整恢复包下载已交给浏览器。文件包含恢复所需敏感材料，请按私密资料保管；下载结束后可核对 SHA256。",
+            "完整恢复包下载已交给浏览器，尚未确认落盘。请私密保管，在任务历史中选择“核对本地下载”。",
           );
         } else setNotice("任务已受理。请查看当前阶段与最终结果。");
         reload();
@@ -766,7 +818,10 @@ export function BackupManagement({
             再次下载已批准的完整恢复包
           </a>{" "}
           · 有效至 {date(downloadReady.expires)}
-          。若浏览器未开始下载，可在有效期内重试；过期后需重新验证。
+          。下载未完成时可重试同一包，过期后需重新验证。
+          {downloadReady.range
+            ? "此链接会重新下载，浏览器能否续传请查看下载管理器。"
+            : "服务未声明支持安全断点，请重新下载同一包。"}
         </p>
       )}
       {actionError ? <ErrorNotice error={actionError} /> : null}
@@ -1158,6 +1213,9 @@ export function BackupManagement({
                     >
                       下载完整恢复包
                     </button>
+                  )}
+                  {!restricted && job.state === "complete" && job.package && (
+                    <LocalPackage key={job.package.sha256} pack={job.package} />
                   )}
                   {!restricted && resumableStates.has(job.state) && (
                     <button

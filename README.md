@@ -20,6 +20,8 @@ Lantai 管理图像、视频、音频、配置、文档，以及 3D 模型、动
 
 T05/T06 的 M1 交付为任务、流程与执行协议、状态判定、静态接口桩和正反例；T05 的 M2 任务与流程已作为内部服务实现（见下文）。T07 提供真实 REST 与薄 CLI：经会话完成项目/类型查询、可恢复上传与幂等提交、精确版本调阅/下载、条件著录更新、查询和 operation 状态。`lantai serve` 静态组装真实模块，提供分开的 API/传输内部监听、开发 merged 模式及仅本机运维端点；JSON 与文件传输采用独立连接池。
 
+管理员可用 [`backups show` 和 `backups download`](docs/contracts/backup-clients.md#原任务的发布与下载诊断) 诊断发布与下载、按原任务安全重试。网页支持本地大小核对。
+
 远程 CLI 的 `download-link` 与 `backups download-link`、stdio MCP 的 `resource_download_link` 与 `backup_download_link` 可获取限时下载描述符（URL、摘要、大小、有效期及必要请求头）；下载仍绑定原会话，整馆备份另须本人管理员的精确包批准。使用与边界见[下载链接](docs/contracts/download-links.md)。
 
 T08 已提供共同备份与空目录恢复：四个权威库和可变文件（包括仍保留的回收站版本及证据）在同一维护屏障捕获，持久 backup pin 保护原件复制，中断可续跑；恢复提升代际、撤销旧凭据、轮换主密钥，完成新管理员设置、索引重建及本机对账后才允许启动。`backup`、`backup-verify`、`restore`、`restore-complete`、`fsck`、`recover`、`reindex` 与既有 `init`、`migrate`、`doctor`、`recover-admin`、`serve` 构成本机命令；新升级要求完整备份。已提供单 HTTPS 网关、容器/systemd 通用模板、本机健康/就绪/指标与脱敏访问日志。T09 已实现统一清单和官方内置静态登记，可核验包及核心发布来源。
