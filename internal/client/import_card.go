@@ -86,8 +86,7 @@ func prepareCard(ctx context.Context, card CardSelection, dir string) (ImportPla
 			return nil
 		}
 		key := pathrule.Key(name)
-		if len(seen) >= MaxImportFiles || seen[key] || SafeRelative(name) != nil || pathrule.Check(name) != nil ||
-			strings.HasPrefix(path.Base(name), ".") || importCredentialPath(name) || entry.Type()&os.ModeSymlink != 0 {
+		if len(seen) >= MaxImportFiles || seen[key] || cardPathIssue(name, entry) != "" {
 			return errors.New("client: unsafe, duplicate or excessive card entries")
 		}
 		seen[key] = true
@@ -120,7 +119,7 @@ func prepareCard(ctx context.Context, card CardSelection, dir string) (ImportPla
 	if err != nil {
 		return empty, err
 	}
-	prefix := string(card.ProjectID) + "\x00" + card.BatchID + "\x00"
+	prefix := cardPrefix(card)
 	for _, name := range names {
 		src, identity, _, err := readCardFile(ctx, root, name, false)
 		if err != nil {

@@ -63,3 +63,37 @@ MCP `backup_read` 保留默认 overview 和 `job_id` 精确读取，新增 `kind
 服务端本机 `backup-online` 使用受保护 Unix socket 与本机服务账户权限，属于
 运维边界，见[本机备份控制](../../api/backup-control.md)；不向远程 Agent 开放主机权限。
 这些开发入口不部署实例、不创建生产凭据、不替换证书、网关或恢复目录。
+
+## 原任务的发布与下载诊断
+
+先在管理页的任务历史或 `backups show --id JOB_ID` 找到原任务。CLI 在原响应上补充
+`delivery_state` 与 `delivery_hint`，只描述观察结果，不改变核心任务。命令继续带本人
+`--server`、`--session-file` 和适用的 `--ca-file`。
+
+| 观察 | 下一步 |
+| --- | --- |
+| `package_unpublished` | 原子发布失败。保留原快照与临时包，检查[同点续传条件](../recovery-package.md#已完成快照但完整包未发布诊断和同点续传)，修复后按原 job 重新确认 resume。遇到多个匹配包停止。 |
+| `publication_unconfirmed` 或 HTTP 502/504 | 查原任务和历史。请求是否生效不明时保留原参数、批准及幂等键对账。目录刷盘或最终复验失败不能推断目标不存在。 |
+| `snapshot_only` | 旧快照没有独立包。 |
+| `published` | 任务曾完成发布，下载仍复核文件及权限。按[精确包批准](download-links.md#整馆备份)取得批准文件。 |
+| `download_incomplete` | 目标未落盘或尺寸偏小。保留分片，按原任务、原批准、原键和同一目标再次运行 download，无需新建备份。 |
+| `local_file_invalid` | 目标过大、文件类型异常或无法检查。保留现场，停止恢复。 |
+| `saved_pending_verification` | 已落盘。show 和网页只比对字节数，download 还核对传输 SHA-256。使用独立校验器检查完整包。 |
+
+```sh
+lantai backups download --id JOB_ID --input PRIVATE_APPROVAL.json --idempotency-key SAVED_KEY \
+  --server HTTPS_ORIGIN --session-file PRIVATE_SESSION.json --output PRIVATE_DIR/copy.lantai
+lantai backups show --id JOB_ID --server HTTPS_ORIGIN --session-file PRIVATE_SESSION.json \
+  --output PRIVATE_DIR/copy.lantai
+lantai recovery package-hash --package PRIVATE_DIR/copy.lantai
+lantai backup-verify -backup PRIVATE_DIR/copy.lantai
+```
+
+使用私有目录的规范路径，避免符号链接。CLI 会创建缺少的私有目录，不会修改已有目录的权限。
+CLI 不覆盖不同内容，分片和状态保存在
+目标旁的 `.lantai-part` 和 `.lantai-download.json`，只绑定 origin、任务、大小和摘要。
+下载重试重新兑换批准，按原会话授权 GET。仅服务声明 Range 且 If-Range 的响应为
+精确 206、Content-Range、ETag 和包摘要均匹配时追加。无法确认安全断点时明确停止；
+保留原文件，核对同一包后另选空目标从头下载。授权被拒时先核对本人权限及批准。
+浏览器下载管理器独立处理传输，页面的再次下载会重新取包。任务历史的“核对本地下载”
+只读所选文件大小，不上传内容。比对整包 SHA-256 和验证通过后仍需独立恢复演练。

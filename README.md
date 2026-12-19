@@ -20,6 +20,10 @@ Lantai 管理图像、视频、音频、配置、文档，以及 3D 模型、动
 
 T05/T06 的 M1 交付为任务、流程与执行协议、状态判定、静态接口桩和正反例；T05 的 M2 任务与流程已作为内部服务实现（见下文）。T07 提供真实 REST 与薄 CLI：经会话完成项目/类型查询、可恢复上传与幂等提交、精确版本调阅/下载、条件著录更新、查询和 operation 状态。`lantai serve` 静态组装真实模块，提供分开的 API/传输内部监听、开发 merged 模式及仅本机运维端点；JSON 与文件传输采用独立连接池。
 
+[SD 卡只读清单](docs/contracts/asset-import.md#先看清单再独立选入)使用 `asset import preflight` 检查配对、缺搭档和阻塞项。仍须明确选择目录并审阅正式计划。
+
+管理员可用 [`backups show` 和 `backups download`](docs/contracts/backup-clients.md#原任务的发布与下载诊断) 诊断发布与下载、按原任务安全重试。网页支持本地大小核对。[一镜头三份试音](docs/design/production-next-slices.md#在隔离实例运行试音样例)用合成资料演示明确选择、固定版本、用途复验与工作集审计。
+
 远程 CLI 的 `download-link` 与 `backups download-link`、stdio MCP 的 `resource_download_link` 与 `backup_download_link` 可获取限时下载描述符（URL、摘要、大小、有效期及必要请求头）；下载仍绑定原会话，整馆备份另须本人管理员的精确包批准。使用与边界见[下载链接](docs/contracts/download-links.md)。
 
 T08 已提供共同备份与空目录恢复：四个权威库和可变文件（包括仍保留的回收站版本及证据）在同一维护屏障捕获，持久 backup pin 保护原件复制，中断可续跑；恢复提升代际、撤销旧凭据、轮换主密钥，完成新管理员设置、索引重建及本机对账后才允许启动。`backup`、`backup-verify`、`restore`、`restore-complete`、`fsck`、`recover`、`reindex` 与既有 `init`、`migrate`、`doctor`、`recover-admin`、`serve` 构成本机命令；新升级要求完整备份。已提供单 HTTPS 网关、容器/systemd 通用模板、本机健康/就绪/指标与脱敏访问日志。T09 已实现统一清单和官方内置静态登记，可核验包及核心发布来源。
@@ -113,7 +117,7 @@ CLI/MCP 已提供私人固定工作集记录的列举、保存/重开、原状�
 
 `asset workset audit` 复验固定工作集本机实际字节及依赖，`asset import audit` 复验原计划并按声明项目估算重复字节；不授予远程权限、不自动合并/删除。后续跨机、多模态与短剧[分阶段设计](docs/design/production-next-slices.md)尚未实施。
 
-现行完整备份格式和独立恢复不变；管理员本机 `backup-evaluate` 只读核验两份同实例/代次完整包或兼容快照，估算相同不可变 CAS 字节；`backup-store import/export` 在本机 macOS/Linux 专用私有目录中离线导入已经完成的包，复用已核验 CAS 原件并逐点导出字节完全相同的独立完整包。另有显式构建标签的[在线增量合成验证](docs/design/incremental-backup-evaluation.md#在线增量合成首切片)，测试二进制可显式启用 stdin 手动验证，不接入现有管理 API、界面、在线命令或计划，不引入 GC 或新恢复格式。
+现行完整备份格式和独立恢复不变；管理员本机 `backup-evaluate` 只读核验两份同实例/代次完整包或兼容快照，估算相同不可变 CAS 字节；`backup-store import/export` 在本机 macOS/Linux 专用私有目录中离线导入已经完成的包，复用已核验 CAS 原件并逐点导出字节完全相同的独立完整包。另有显式构建标签的[在线增量合成验证](docs/design/incremental-backup-evaluation.md#在线增量合成首切片)，测试二进制支持 stdin 手动验证和按原 ID 的重启对账，分别列出共享点完成与独立包核验结果。实验不接入现有管理 API、界面、在线命令或计划，不引入 GC 或新恢复格式。
 
 固定版本比较、PNG/JPEG/WebP缩略图与PNG代理、受限OBJ/内嵌GLB结构与线框、PCM16/24 WAV峰值与可选单样本帧数值核读、固定两版图像并排及Unicode工作集TAR已有CLI/MCP[有界派生入口](docs/contracts/asset-derivations.md)；实际源授权与字节重验，产物和完整回执私有保存，拒绝后不自动换用途。
 

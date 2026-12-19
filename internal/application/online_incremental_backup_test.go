@@ -24,6 +24,11 @@ import (
 // instance gates for the entire operation, exactly as for online full backup.
 func captureSyntheticOnline(t *testing.T, ctx context.Context, a *App, store string) (operations.BackupCaptureReceipt, error) {
 	t.Helper()
+	return captureSyntheticObserved(t, ctx, a, store, nil)
+}
+
+func captureSyntheticObserved(t *testing.T, ctx context.Context, a *App, store string, observe func(string, operations.BackupCaptureReceipt)) (operations.BackupCaptureReceipt, error) {
+	t.Helper()
 	if a.backupControl != nil {
 		t.Fatal("incremental experiment must not share an ordinary online controller")
 	}
@@ -41,9 +46,9 @@ func captureSyntheticOnline(t *testing.T, ctx context.Context, a *App, store str
 	if err != nil {
 		return operations.BackupCaptureReceipt{}, err
 	}
-	return a.Instance.CaptureBackupStore(c, store, opts, func(w io.Writer) error {
+	return a.Instance.CaptureBackupStoreObserved(c, store, opts, func(w io.Writer) error {
 		return a.Identity.WriteBackupRecoveryMaterial(c, w)
-	})
+	}, observe)
 }
 
 func TestOnlineIncrementalSyntheticIndependentRestore(t *testing.T) {

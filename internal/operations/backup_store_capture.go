@@ -46,7 +46,17 @@ func (i *Instance) CaptureBackupStore(ctx context.Context, dir string, opts Back
 	return i.captureBackupStore(ctx, dir, opts, writeKey, fsutil.FreeBytes)
 }
 
-func (i *Instance) captureBackupStore(ctx context.Context, dir string, opts BackupOptions, writeKey func(io.Writer) error, freeBytes func(string) (uint64, error)) (out BackupCaptureReceipt, err error) {
+// CaptureBackupStoreObserved exposes process interruption boundaries only in
+// the opt-in experiment. No environment switches are read by the worker.
+func (i *Instance) CaptureBackupStoreObserved(ctx context.Context, dir string, opts BackupOptions, writeKey func(io.Writer) error, observe func(string, BackupCaptureReceipt)) (BackupCaptureReceipt, error) {
+	return i.captureWithCheckpoint(ctx, dir, opts, writeKey, fsutil.FreeBytes, observe)
+}
+
+func (i *Instance) captureBackupStore(ctx context.Context, dir string, opts BackupOptions, writeKey func(io.Writer) error, freeBytes func(string) (uint64, error)) (BackupCaptureReceipt, error) {
+	return i.captureWithCheckpoint(ctx, dir, opts, writeKey, freeBytes, nil)
+}
+
+func (i *Instance) captureWithCheckpoint(ctx context.Context, dir string, opts BackupOptions, writeKey func(io.Writer) error, freeBytes func(string) (uint64, error), observe func(string, BackupCaptureReceipt)) (out BackupCaptureReceipt, err error) {
 	out.Schema, out.State, out.Reason = "lantai.backup-store-capture/v1", "refused", "maintenance_required"
 	out.ReserveBytes = i.cfg.MinFreeBytes
 	defer func() {
@@ -113,14 +123,7 @@ func (i *Instance) captureBackupStore(ctx context.Context, dir string, opts Back
 		return out, err
 	}
 	defer lock.Unlock()
-	if err = scanCaptureDir(ctx, dir, func(name string) error {
-		switch name {
-		case "store.json", "store.lock", "objects", "points":
-			return nil
-		default:
-			return errors.New("incremental store contains an unresolved entry")
-		}
-	}); err != nil {
+	if err = checkCaptureRoot(ctx, dir); err != nil {
 		return out, err
 	}
 	out.Reason = "key_binding"
@@ -166,29 +169,15 @@ func (i *Instance) captureBackupStore(ctx context.Context, dir string, opts Back
 	if err != nil {
 		return out, err
 	}
-	if err = scanCaptureDir(ctx, points, func(name string) error {
-		if !ids.ID(name).Valid() {
-			return errors.New("incremental store contains an unresolved point")
+	history := captureHistory{Binding: binding}
+	if !fresh {
+		history, err = loadCaptureHistory(dir, binding)
+		if err != nil || len(history.Points) >= maxLabPoints || history.Points[len(history.Points)-1].State != "complete" {
+			return out, errors.New("incremental store requires original capture reconciliation")
 		}
-		path := filepath.Join(points, name)
-		if _, e := captureStoreDir(path, root); e != nil {
-			return e
-		}
-		raw, e := storeRead(filepath.Join(path, "point.json"), 4096)
-		if e != nil {
-			return e
-		}
-		complete, e := storeRead(filepath.Join(path, "COMPLETE"), 128)
-		if e != nil || string(complete) != recoveryDigest(raw)+"\n" {
-			return errors.New("incremental store contains a point without a verified completion marker")
-		}
-		var meta backupStorePoint
-		if e = json.Unmarshal(raw, &meta); e != nil || meta.Schema != backupStorePointSchema || meta.PackageSize <= 0 || meta.PackageSize > recoverySizeLimit || !digest.Digest("sha256:"+meta.PackageSHA).Valid() || !digest.Digest("sha256:"+meta.PrefixSHA).Valid() {
-			return errors.New("incremental store contains an invalid point binding")
-		}
-		return nil
-	}); err != nil {
-		return out, err
+	}
+	if _, blocked := history.checkPoints(ctx, dir, root); blocked {
+		return out, errors.New("incremental store contains an unresolved point")
 	}
 	check := func(context.Context) error {
 		for _, path := range []struct {
@@ -210,6 +199,14 @@ func (i *Instance) captureBackupStore(ctx context.Context, dir string, opts Back
 		return out, err
 	}
 	out.BackupID = id
+	out.State, out.Reason = "incomplete", "capture_allocated"
+	history.Points = append(history.Points, out)
+	if err = history.save(dir); err != nil {
+		return out, err
+	}
+	if observe != nil {
+		observe("allocated", out)
+	}
 	stage, err := os.MkdirTemp(points, ".capture-"+string(id)+"-")
 	if err != nil {
 		return out, err
@@ -317,14 +314,34 @@ func (i *Instance) captureBackupStore(ctx context.Context, dir string, opts Back
 	if err = check(ctx); err != nil {
 		return out, err
 	}
+	prepared := out
+	prepared.State, prepared.Reason = "publication_unconfirmed", ""
+	history.Points[len(history.Points)-1] = prepared
+	if err = history.save(dir); err != nil {
+		return out, err
+	}
+	if observe != nil {
+		observe("staged", out)
+	}
+	if err = check(ctx); err != nil {
+		return out, err
+	}
 	if err = publishRecoveryPackage(stage, storePointPath(dir, id)); err != nil {
 		return out, err
 	}
 	out.State = "publication_unconfirmed"
+	if observe != nil {
+		observe("renamed", out)
+	}
 	if err = fsutil.SyncDir(points); err != nil {
 		return out, err
 	}
 	out.State, out.Reason = "complete", ""
+	history.Points[len(history.Points)-1] = out
+	if err = history.save(dir); err != nil {
+		out.State = "publication_unconfirmed"
+		return out, err
+	}
 	return out, nil
 }
 

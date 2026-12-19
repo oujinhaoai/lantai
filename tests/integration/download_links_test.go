@@ -116,6 +116,19 @@ func TestDownloadLinksCLIAndMCPToIsolatedRestore(t *testing.T) {
 					t.Fatalf("backup CLI: %d %+v", code, out)
 				}
 				link = decode(t, out)
+				dir, err := filepath.EvalSymlinks(t.TempDir())
+				if err != nil || os.Chmod(dir, 0700) != nil {
+					t.Fatal("private destination")
+				}
+				dest := filepath.Join(dir, "private", "cli.lantai")
+				out, code = h.cli(t, "backups", "download", "--id", string(j.ID), "--input", input, "--idempotency-key", "link-"+mode, "--output", dest)
+				if code != 0 || out["delivery_state"] != "saved_pending_verification" {
+					t.Fatal("approved CLI download failed", code, out)
+				}
+				hash, n, err := client.HashRecoveryPackage(t.Context(), dest)
+				if err != nil || hash != j.Package.SHA256 || n != j.Package.Size {
+					t.Fatal("download differs from verified receipt")
+				}
 			} else {
 				out, err := h.mcp.CallTool(t.Context(), &mcp.CallToolParams{Name: "backup_download_link", Arguments: map[string]any{"job_id": j.ID, "approval": in, "idempotency_key": "link-" + mode}})
 				if err != nil || out.IsError {

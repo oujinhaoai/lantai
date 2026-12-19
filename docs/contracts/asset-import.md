@@ -25,6 +25,18 @@
 }
 ```
 
+### 先看清单，再独立选入
+
+```sh
+lantai asset import preflight --input selection.json --directory card --output inventory.json
+```
+
+这个可选的离线 CLI 只检查名称和文件元数据。省略 `--output` 时只输出 JSON。若指定输出，使用源目录外的新文件。报告仅列相对路径，不含绝对根、源身份、字节摘要或审阅摘要，不能交给 plan 或 apply。隐藏项、疑似凭据和不安全名称隐藏路径，遇到不安全目录就报告该目录并停止下探。
+
+- `entries[].kind` 区分 raw、jpeg、wav 和 unknown。同一目录和同一词干的不同种类显示与计划相同的 `pair_id`。`missing_kinds` 列出三类中未发现的搭档，单独的照片或录音仍可明确入选，无需补齐三件。
+- `blocker` 列出陌生格式（`unknown_format`）、同类重复（`ambiguous_pair`）、链接、跨卷、大小或路径异常等原因。`scan_issue` 表示空选择、目录不可读或超限等整批问题。`blocked=true` 时仍给出清单，命令非零退出，不得把部分结果当成完整选择。
+- 预检不会排除条目、移动文件或准备上传。操作者检查后明确选择只含本次素材的目录，必要时选用合适的子目录或另备独立副本，原卡保留。以下 `card` 指最终选定目录。正式计划仍重新核对整棵树、权利声明、文件身份和内容。续办勿换原目录或把新副本当成原件。
+
 ```sh
 lantai asset import plan --input selection.json --directory card --output plan.json
 lantai asset import audit --input plan.json --directory card
@@ -41,10 +53,10 @@ lantai asset import verify --input plan.json --directory card --state card-state
 
 若中断或部分失败，保留原件、计划、批次号与原状态目录，再用相同摘要执行 apply，另选 `--output result-02.json`，核验时使用最新报告。计划和 SD 卡导出不覆盖不同内容。完成回执可原样重复读取。核验副本按 `card-check/<key>/<相对路径>` 写入，保留原目录层级。任何失败都不清除原件。
 
-- 输入用 `card` 替代手写的 `assets` 与 `excluded`。预检按斜杠相对路径排序，生成每文件一个新资产的冻结请求。每行 `source` 含 `path`、`kind`、`size`、`sha256` 和可选 `pair_id`。`key` 来自项目、批次与相对路径，同字节不同路径分别提交和验收。审计只估算重复字节。
+- 输入用 `card` 替代手写的 `assets` 与 `excluded`。正式计划按斜杠相对路径排序，生成每文件一个新资产的冻结请求。每行 `source` 含 `path`、`kind`、`size`、`sha256` 和可选 `pair_id`。`key` 来自项目、批次与相对路径，同字节不同路径分别提交和验收。审计只估算重复字节。
 - 同目录、去扩展名后大小写折叠相同的两种或三种文件共享 `pair_id`。不同目录的同名文件分开，无搭档的文件保留独立条目。例中 `DCIM/100/A.ARW`、`DCIM/100/A.JPG`、`DCIM/100/A.WAV` 同组。按名称识别，未分析媒体内容、EXIF 或录音时间。
 - 版本沿用 `files[].path`、`cards/<batch_id>/<相对路径>` slug 和 `metadata.extra` 的 `source_path`、`source_kind`、`batch_id`、`occurrence_id`、可选 `pair_id`。验收核对固定版本的规范化内容摘要、原操作与实际下载字节。这些字段没有新增服务端配对或路径检索索引。
-- 支持不区分扩展名大小写的 RAW、DNG、ARW、CR2、CR3、NEF、RAF、ORF、RW2、JPG、JPEG、WAV。上限为 1,000 文件、30,000 遍历项、单文件 128 MiB 和本机 JSON 限额。隐藏项、未知格式、同组同类多份、路径冲突、链接、跨卷文件及不可移植命名均停止预检。选择可稳定报告文件身份的本机目录，换卷或重挂载后身份改变会拒绝续办。
+- 支持不区分扩展名大小写的 RAW、DNG、ARW、CR2、CR3、NEF、RAF、ORF、RW2、JPG、JPEG、WAV。上限为 1,000 文件、30,000 遍历项、单文件 128 MiB 和本机 JSON 限额。隐藏项、未知格式、同组同类多份、路径冲突、链接、跨卷文件及不可移植命名均阻止生成计划。选择可稳定报告文件身份的本机目录，换卷或重挂载后身份改变会拒绝续办。
 - `source_identity` 是源根及文件设备、文件号、大小、修改和变更时间的本机指纹。执行前重建整份计划，待传原件按固定目录句柄复核，单次仅缓存一个文件的已核对字节，提交前再次检查。身份指纹和本机绝对路径不进版本元数据。计划摘要用于比对，不能充当签名或远端授权。
 - SDK 调用 `Client.ApplyReviewedImport(ctx, plan, sourceRoot, stateDirectory, approvedDigest)`。首次使用空的私有状态目录。批次锁覆盖整次执行，`import.json` 绑定项目、批次、实例和身份，未完成时须由原身份在原实例续办。每条的创建与提交键分别由 `card.create.` 和 `card.commit.` 加原 `key` 构成。首次失败停止，后续条目保留 `not_attempted`。
 - 上传完成只说明字节已经送达。提交结果未知时查原 operation 和上传身份，再沿原键获取确切的提交回执。若未查到操作，只有原上传仍开放、身份和已验证文件完全匹配且没有成功回执，才允许同键重放。缺少证据时停止。若单项回执已落盘而批次行尚未写入，先用原回执补齐该行。

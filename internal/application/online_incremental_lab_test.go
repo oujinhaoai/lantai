@@ -33,7 +33,7 @@ const labMetadata = "logs/incremental-lab-metadata.txt"
 const labMiB = 1 << 20
 
 // The lab accepts no source, store, export, or restore path from the operator.
-// Its in-memory facts are not ordinary backup jobs or approvals.
+// Its experimental history cannot authorize an ordinary backup or download.
 type incrementalLab struct {
 	t                 *testing.T
 	a                 *App
@@ -42,6 +42,7 @@ type incrementalLab struct {
 	points            [3]labPoint
 	next              int
 	captureStopped    bool
+	sharedUnresolved  bool
 	sourceIsolated    bool
 	storeIsolated     bool
 	fstype            string
@@ -57,11 +58,13 @@ func (b labBlob) path() string {
 }
 
 type labPoint struct {
-	Capture     *operations.BackupCaptureReceipt `json:"capture,omitempty"`
-	Export      *operations.BackupStoreReceipt   `json:"export,omitempty"`
-	ManifestCAS map[string]int64                 `json:"verified_manifest_cas_bytes,omitempty"`
-	RestoreGate string                           `json:"cold_restore_gate,omitempty"`
-	info        operations.RecoveryPackageInfo
+	SharedComplete      bool                             `json:"shared_complete"`
+	IndependentVerified bool                             `json:"independent_package_verified"`
+	Capture             *operations.BackupCaptureReceipt `json:"capture,omitempty"`
+	Export              *operations.BackupStoreReceipt   `json:"export,omitempty"`
+	ManifestCAS         map[string]int64                 `json:"verified_manifest_cas_bytes,omitempty"`
+	RestoreGate         string                           `json:"cold_restore_gate,omitempty"`
+	info                operations.RecoveryPackageInfo
 }
 
 type labUsage struct {
@@ -70,17 +73,20 @@ type labUsage struct {
 }
 
 type labEvent struct {
-	Command        string      `json:"command"`
-	Elapsed        float64     `json:"elapsed_seconds"`
-	Filesystem     string      `json:"filesystem"`
-	SourceIsolated bool        `json:"source_isolated"`
-	StoreIsolated  bool        `json:"store_isolated"`
-	CaptureStopped bool        `json:"capture_stopped"`
-	Points         [3]labPoint `json:"points_a_b_c"`
-	StoreGrowth    *labUsage   `json:"store_growth,omitempty"`
-	ObjectGrowth   *labUsage   `json:"shared_object_growth,omitempty"`
-	ExportUsage    *labUsage   `json:"export_usage,omitempty"`
-	Refused        bool        `json:"refused,omitempty"`
+	Command          string      `json:"command"`
+	Elapsed          float64     `json:"elapsed_seconds"`
+	Filesystem       string      `json:"filesystem"`
+	SourceIsolated   bool        `json:"source_isolated"`
+	StoreIsolated    bool        `json:"store_isolated"`
+	LastShared       string      `json:"last_verified_shared_id,omitempty"`
+	LastIndependent  string      `json:"last_verified_independent_id,omitempty"`
+	CaptureStopped   bool        `json:"capture_stopped"`
+	SharedUnresolved bool        `json:"shared_unresolved"`
+	Points           [3]labPoint `json:"points_a_b_c"`
+	StoreGrowth      *labUsage   `json:"store_growth,omitempty"`
+	ObjectGrowth     *labUsage   `json:"shared_object_growth,omitempty"`
+	ExportUsage      *labUsage   `json:"export_usage,omitempty"`
+	Refused          bool        `json:"refused,omitempty"`
 }
 
 func newIncrementalLab(t *testing.T) *incrementalLab {
@@ -186,12 +192,41 @@ func (l *incrementalLab) run(ctx context.Context, command string) (event labEven
 	defer func() {
 		event.Elapsed = time.Since(start).Seconds()
 		event.Filesystem, event.Points = l.fstype, l.points
+		for n := range event.Points {
+			p := &event.Points[n]
+			p.SharedComplete = p.Capture != nil && p.Capture.State == "complete"
+			p.IndependentVerified = p.Export != nil && p.Export.State == "exported"
+			if p.SharedComplete {
+				event.LastShared = string(p.Capture.BackupID)
+			}
+			if p.IndependentVerified {
+				event.LastIndependent = string(p.Export.BackupID)
+			}
+		}
 		event.SourceIsolated, event.StoreIsolated = l.sourceIsolated, l.storeIsolated
 		event.CaptureStopped, event.Refused = l.captureStopped, err != nil
+		event.SharedUnresolved = l.sharedUnresolved
 	}()
 	switch command {
+	case "reconcile":
+		if l.storeIsolated {
+			return event, errors.New("reconciliation requires the original shared store")
+		}
+		l.captureStopped, l.sharedUnresolved = true, true
+		l.points = [3]labPoint{}
+		review, blocked, e := operations.ReconcileBackupStore(ctx, l.store)
+		if e != nil || len(review) == 0 || len(review) > len(l.points) {
+			return event, errors.New("cannot verify original capture history")
+		}
+		for n := range review {
+			l.points[n].Capture = &review[n]
+		}
+		l.next = len(review)
+		l.sharedUnresolved = blocked
+		l.captureStopped = blocked || l.sourceIsolated
+		return event, l.reviewExports(ctx)
 	case "status":
-		return event, nil
+		return event, l.reviewExports(ctx)
 	case "isolate-source":
 		if l.sourceIsolated {
 			return event, nil
@@ -231,6 +266,7 @@ func (l *incrementalLab) run(ctx context.Context, command string) (event labEven
 		}
 		start = time.Now() // Exclude generation and substitution of fixture bytes.
 		if err = l.capture(ctx, index, &event); err != nil {
+			l.sharedUnresolved = true
 			return event, err
 		}
 		l.next++
@@ -243,25 +279,23 @@ func (l *incrementalLab) run(ctx context.Context, command string) (event labEven
 		if e != nil {
 			return event, e
 		}
-		info, e := operations.VerifyRecoveryPackage(ctx, packageFile)
-		if e != nil {
-			return event, e
-		}
-		if out.State != "exported" || info.Manifest.BackupID != record.Capture.BackupID || info.SHA256 != record.Capture.PackageSHA || info.Size != record.Capture.PackageSize {
+		if out.State != "exported" || out.PackageSHA != record.Capture.PackageSHA || out.PackageSize != record.Capture.PackageSize {
 			return event, errors.New("export binding mismatch")
 		}
-		manifestCAS, e := l.checkManifest(index, info)
-		if e != nil {
-			return event, e
+		if err = l.reviewPackage(ctx, index, packageFile); err != nil {
+			return event, err
 		}
 		u, e := labFileUsage(packageFile)
 		if e != nil {
 			return event, e
 		}
-		event.ExportUsage, record.Export, record.info, record.ManifestCAS = &u, &out, info, manifestCAS
+		event.ExportUsage = &u
 	case "restore":
 		if !l.storeIsolated || record.Export == nil || record.RestoreGate != "" {
 			return event, errors.New("cold restore needs its independent export and an isolated store and source")
+		}
+		if err = l.reviewPackage(ctx, index, packageFile); err != nil {
+			return event, err
 		}
 		record.RestoreGate, err = l.restore(ctx, index, packageFile)
 		if err != nil {
@@ -271,6 +305,43 @@ func (l *incrementalLab) run(ctx context.Context, command string) (event labEven
 		return event, errors.New("unknown synthetic lab action")
 	}
 	return event, nil
+}
+
+// Never infer an independent backup from shared completion. Reopen the exact
+// private export on restart and again before cold restoration.
+func (l *incrementalLab) reviewPackage(ctx context.Context, index int, name string) error {
+	record := &l.points[index]
+	record.Export, record.ManifestCAS, record.info = nil, nil, operations.RecoveryPackageInfo{}
+	f, info, err := operations.OpenExportRecoveryPackage(ctx, name)
+	if err != nil {
+		return errors.New("independent package not verified")
+	}
+	defer f.Close()
+	p := record.Capture
+	if p == nil || info.Manifest.BackupID != p.BackupID || info.SHA256 != p.PackageSHA || info.Size != p.PackageSize {
+		return errors.New("independent package binding mismatch")
+	}
+	cas, err := l.checkManifest(index, info)
+	if err != nil {
+		return err
+	}
+	record.info, record.ManifestCAS = info, cas
+	record.Export = &operations.BackupStoreReceipt{Schema: "lantai.backup-store-receipt/v1", State: "exported", BackupID: p.BackupID, PackageSHA: info.SHA256, PackageSize: info.Size}
+	return nil
+}
+
+func (l *incrementalLab) reviewExports(ctx context.Context) error {
+	var result error
+	for n := range l.points {
+		name := filepath.Join(l.root, fmt.Sprintf("%c.lantai", 'A'+n))
+		if _, err := os.Lstat(name); os.IsNotExist(err) && l.points[n].Export == nil {
+			continue
+		}
+		if err := l.reviewPackage(ctx, n, name); err != nil {
+			result = err
+		}
+	}
+	return result
 }
 
 func (l *incrementalLab) capture(ctx context.Context, index int, event *labEvent) error {
@@ -432,7 +503,7 @@ func TestOnlineIncrementalManualLab(t *testing.T) {
 	in := bufio.NewScanner(os.Stdin)
 	in.Buffer(make([]byte, 128), 128)
 	out := json.NewEncoder(os.Stdout)
-	fmt.Fprintln(os.Stderr, "Synthetic only: status; capture A/B/C; isolate-source; export A/B/C; isolate-store; restore A/B/C; quit")
+	fmt.Fprintln(os.Stderr, "Synthetic only: status; reconcile; capture A/B/C; isolate-source; export A/B/C; isolate-store; restore A/B/C; quit")
 	for in.Scan() {
 		if in.Text() == "quit" {
 			return

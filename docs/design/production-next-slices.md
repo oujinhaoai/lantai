@@ -28,7 +28,7 @@
 
 ### 首个可审查样例：一镜头、三份试音、一个明确选择
 
-这是待审阅的项目配置数据形状，不新增核心类型、HTTP 接口或状态机。固定引用统一使用 `(asset_id, version_id, path, sha256)`；有必要时记录 `instance_id` 和 `manifest_digest`。本地合成文件尚未提交时只记录路径、大小和摘要，不能伪造固定版本或将本机记录当成远端授权。
+下列项目配置约定已用于[合成 CLI 样例](#在隔离实例运行试音样例)，不新增核心类型、HTTP 接口或状态机。固定引用统一使用 `(asset_id, version_id, path, sha256)`；有必要时记录 `instance_id` 和 `manifest_digest`。本地合成文件尚未提交时只记录路径、大小和摘要，不能伪造固定版本或将本机记录当成远端授权。
 
 | 业务对象 | 复用的载体与最少信息 |
 |---|---|
@@ -38,3 +38,29 @@
 | 未审定影片候选 | `video` 固定候选版本，来源 `uses` 及制作记录绑定所用试音、配方与工作集；容器 SHA 与技术回执分别存证。若仅生成本地候选则不自动入藏。固定候选不等于已审定或已发布。 |
 
 操作者只明确选定一份试音和一份匹配的配方作合成测试素材。重读时核对两者固定引用、字节、当前用途和权利，再生成工作集；试音不在候选列表、配方引用不是本次所选、依赖缺失、摘要不符、用途收紧或换了版本均拒绝，不静默替换，也不把未选项加入闭包。样本核读、编解码/时长 QC、工作集审计和恢复 readback 都是技术观察，不能成为创意验收、正式角色档案、自动发布或自动归档的依据。实际返工、审定与发布仍走原有 T05/T03；重新选择生成新配置版本并保留历史。
+
+### 在隔离实例运行试音样例
+
+使用本机 loopback 测试服务器、空合成项目和有入藏与读取权限的合成会话。先按
+[开发说明](../development.md)构建 CLI。示例使用 Python 3 标准库调用该可执行文件，
+参数中的私有目录均放在源码树外。若使用私有 HTTPS，在子命令前加 `--ca-file`。
+下例中 `$WORK` 为已建好的私有目录，`seed`、`take-b` 必须尚不存在。
+
+```sh
+python3 scripts/shot-audition.py --lantai "$LANTAI" --server "$ORIGIN" \
+  --session-file "$SESSION" --directory "$WORK/seed" create --project "$PROJECT_ID" --select B
+python3 scripts/shot-audition.py --lantai "$LANTAI" --server "$ORIGIN" \
+  --session-file "$SESSION" --directory "$WORK/take-b" open --selection "$WORK/seed/selection.json"
+"$LANTAI" asset workset audit --input "$WORK/take-b/production-receipt.json" \
+  --directory "$WORK/take-b/production"
+go test -count=1 -run '^TestShotAuditionCLI$' ./tests/integration
+```
+
+`create` 明确写入七项合成素材。A/B/C 分别为 220/440/660 Hz 测试信号，另有图像、
+脚本、配方和镜头配置。选择没有默认值。所有 ID 来自真实提交回执，`selection.json`
+是本次核对依据，请保留原件及提交状态。样例使用固定占名，每个新建示例使用单独空项目。
+`open` 先在 review 中重读镜头和配方，核对选择、项目、依赖、用途和字节，再用
+`production` 用途获取并审计制作副本。制作工作集仅含所选试音、图像、脚本及匹配
+配方。重读用同一份选择文件与新的输出目录。失败时保留现场，不自动修复或另选最新版。
+本地 audit 只证明本次文件检查，当前权利须联机复验。样例不生成影片，不执行配置中的命令，
+不审批、发布或推导真实声音权利。
