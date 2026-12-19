@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -182,5 +183,97 @@ func TestCardApprovalConcurrentApplyAndPrivateState(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(state, "import.json")); !os.IsNotExist(err) {
 		t.Fatal("wrote an unbound receipt")
+	}
+}
+
+func TestCardPreflightNoSelectionOrPayload(t *testing.T) {
+	dir, spec := cardFixture(t)
+	importWrite(t, dir, "DCIM/A.WAV", "audio")
+	importWrite(t, dir, "other/A.JPG", "unpaired")
+	before := importMustPlan(t, dir, spec)
+	read := func() CardPreflight {
+		t.Helper()
+		r, err := PreflightCard(t.Context(), spec, dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	r := read()
+	if r.Blocked || len(r.Entries) != 4 || importMustPlan(t, dir, spec).Digest != before.Digest {
+		t.Fatal("preflight changed plan", r)
+	}
+	for i, row := range r.Entries {
+		src := before.Input.Assets[i].Source
+		if row.PairID != src.PairID || row.Path != src.Path || row.Size != src.Size || i < 3 && (row.PairID == "" || len(row.MissingKinds) != 0) {
+			t.Fatal("pairing differs", row)
+		}
+	}
+	if strings.Join(r.Entries[3].MissingKinds, ",") != "raw,wav" || r.Entries[3].PairID != "" {
+		t.Fatal("different directories were paired")
+	}
+	importWrite(t, dir, "DCIM/a.ARW", "duplicate kind")
+	importWrite(t, dir, "DCIM/index.XMP", "unknown payload")
+	importWrite(t, dir, ".hidden/private.jpg", "do not read")
+	importWrite(t, dir, "token.json", "never read")
+	if err := os.Symlink(filepath.Join(dir, "DCIM"), filepath.Join(dir, "untrusted")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(filepath.Join(dir, "other/A.JPG"), filepath.Join(dir, "second.JPG")); err != nil {
+		t.Fatal(err)
+	}
+	importWrite(t, dir, "huge.WAV", "")
+	if err := os.Truncate(filepath.Join(dir, "huge.WAV"), maxCardFileBytes+1); err != nil {
+		t.Fatal(err)
+	}
+	r = read()
+	counts := map[string]int{}
+	for _, row := range r.Entries {
+		counts[row.Blocker]++
+	}
+	for reason, n := range map[string]int{"ambiguous_pair": 4, "hidden_or_sensitive": 2, "symlink": 1, "multiple_links": 2, "file_size": 1, "unknown_format": 1} {
+		if !r.Blocked || counts[reason] != n {
+			t.Fatalf("missing %s: %+v", reason, r)
+		}
+	}
+	raw, _ := json.Marshal(r)
+	again, _ := json.Marshal(read())
+	if !bytes.Equal(raw, again) {
+		t.Fatal("unstable inventory")
+	}
+	for _, v := range []string{dir, "private.jpg", "token.json", "unknown payload", "source_identity", "sha256", "digest"} {
+		if bytes.Contains(raw, []byte(v)) {
+			t.Fatal("sensitive data or plan facts in inventory")
+		}
+	}
+	if _, err := PrepareImport(t.Context(), spec, dir); err == nil {
+		t.Fatal("blocked entries silently excluded")
+	}
+	if json.Unmarshal(raw, new(ImportPlan)) == nil {
+		t.Fatal("preflight became plan")
+	}
+	if _, err := PreflightCard(t.Context(), ImportInput{}, dir); err == nil {
+		t.Fatal("missing selection accepted")
+	}
+}
+
+func TestCardPreflightTraversalLimits(t *testing.T) {
+	_, spec := cardFixture(t)
+	dir := t.TempDir()
+	r, err := PreflightCard(t.Context(), spec, dir)
+	if err != nil || !r.Blocked || r.ScanIssue != "empty_selection" {
+		t.Fatal(r, err)
+	}
+	for i := 0; i <= MaxImportAssets; i++ {
+		importWrite(t, dir, fmt.Sprintf("%04d.NEF", i), "x")
+	}
+	r, err = PreflightCard(t.Context(), spec, dir)
+	if err != nil || !r.Blocked || r.ScanIssue != "file_limit" || len(r.Entries) != MaxImportAssets {
+		t.Fatal("silently truncated", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := PreflightCard(ctx, spec, dir); !errors.Is(err, context.Canceled) {
+		t.Fatal("ignored cancellation")
 	}
 }

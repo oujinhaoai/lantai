@@ -99,7 +99,7 @@ func TestCardImportAgentResume(t *testing.T) {
 	root := assetRealTempDir(t)
 	local := func(name string) string { return filepath.Join(root, name) }
 	fixture := map[string]string{
-		"DCIM/100CAM/A.ARW": "synthetic raw", "DCIM/100CAM/A.JPG": "same jpeg",
+		"DCIM/100CAM/A.NEF": "synthetic raw", "DCIM/100CAM/A.JPG": "same jpeg",
 		"DCIM/100CAM/A.WAV": "synthetic memo", "DCIM/101CAM/A.JPG": "same jpeg",
 		"DCIM/101CAM/A.WAV": "second memo", "DCIM/101CAM/B.DNG": "unpaired",
 	}
@@ -125,6 +125,14 @@ func TestCardImportAgentResume(t *testing.T) {
 		}
 		return out.Bytes()
 	}
+	preArgs := []string{"preflight", "--input", local("selection.json"), "--directory", local("card")}
+	invoke(true, append(preArgs, "--output", local("card/unsafe.json"))...)
+	checklist := invoke(false, append(preArgs, "--output", local("inventory.json"))...)
+	var preview client.CardPreflight
+	if json.Unmarshal(checklist, &preview) != nil || preview.Blocked || len(preview.Entries) != len(fixture) {
+		t.Fatal("wrong preflight")
+	}
+	invoke(true, "plan", "--input", local("inventory.json"), "--directory", local("card"), "--output", local("rejected.json"))
 	planArgs := []string{"plan", "--input", local("selection.json"), "--directory", local("card"), "--output", local("plan.json")}
 	original := invoke(false, planArgs...)
 	if !bytes.Equal(original, invoke(false, planArgs...)) {
@@ -135,9 +143,17 @@ func TestCardImportAgentResume(t *testing.T) {
 		t.Fatal("missing occurrences")
 	}
 	a := plan.Input.Assets
+	for i, row := range preview.Entries {
+		if row.PairID != a[i].Source.PairID || row.Path != a[i].Source.Path {
+			t.Fatal("different grouping in plan")
+		}
+	}
+	if !bytes.Equal(checklist, invoke(false, preArgs...)) || !bytes.Equal(original, invoke(false, planArgs...)) {
+		t.Fatal("preflight affected replay")
+	}
 	if a[0].Source.PairID == "" || a[0].Source.PairID != a[1].Source.PairID || a[0].Source.PairID != a[2].Source.PairID ||
 		a[3].Source.PairID == a[0].Source.PairID || a[3].Source.PairID == "" || a[3].Source.PairID != a[4].Source.PairID ||
-		a[5].Source.PairID != "" || a[1].Source.SHA256 != a[3].Source.SHA256 || a[1].Key == a[3].Key {
+		a[5].Source.PairID != "" || a[0].Source.SHA256 != a[3].Source.SHA256 || a[0].Key == a[3].Key {
 		t.Fatal("card pair or occurrence identity differs")
 	}
 	apply := []string{"apply", "--server", "https://synthetic.invalid", "--input", local("plan.json"), "--directory", local("card"), "--state", local("state"), "--output", local("cli.json")}
@@ -322,6 +338,17 @@ func TestCardImportAgentResume(t *testing.T) {
 		}
 		return err
 	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(local("card/unfamiliar.XMP"), []byte("unknown synthetic"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	blocked := invoke(true, append(preArgs, "--output", local("blocked.json"))...)
+	if !bytes.Contains(blocked, []byte("unknown_format")) {
+		t.Fatal("missing actionable blocker")
+	}
+	invoke(true, planArgs...)
+	if err := os.Rename(local("card/unfamiliar.XMP"), local("outside.XMP")); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(local("card/"+a[1].Source.Path), []byte("new bytes"), 0600); err != nil {

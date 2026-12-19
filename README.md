@@ -20,6 +20,8 @@ Lantai 管理图像、视频、音频、配置、文档，以及 3D 模型、动
 
 T05/T06 的 M1 交付为任务、流程与执行协议、状态判定、静态接口桩和正反例；T05 的 M2 任务与流程已作为内部服务实现（见下文）。T07 提供真实 REST 与薄 CLI：经会话完成项目/类型查询、可恢复上传与幂等提交、精确版本调阅/下载、条件著录更新、查询和 operation 状态。`lantai serve` 静态组装真实模块，提供分开的 API/传输内部监听、开发 merged 模式及仅本机运维端点；JSON 与文件传输采用独立连接池。
 
+[SD 卡只读清单](docs/contracts/asset-import.md#先看清单再独立选入)使用 `asset import preflight` 检查配对、缺搭档和阻塞项。仍须明确选择目录并审阅正式计划。
+
 管理员可用 [`backups show` 和 `backups download`](docs/contracts/backup-clients.md#原任务的发布与下载诊断) 诊断发布与下载、按原任务安全重试。网页支持本地大小核对。[一镜头三份试音](docs/design/production-next-slices.md#在隔离实例运行试音样例)用合成资料演示明确选择、固定版本、用途复验与工作集审计。
 
 远程 CLI 的 `download-link` 与 `backups download-link`、stdio MCP 的 `resource_download_link` 与 `backup_download_link` 可获取限时下载描述符（URL、摘要、大小、有效期及必要请求头）；下载仍绑定原会话，整馆备份另须本人管理员的精确包批准。使用与边界见[下载链接](docs/contracts/download-links.md)。

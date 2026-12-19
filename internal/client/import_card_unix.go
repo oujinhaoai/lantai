@@ -25,3 +25,17 @@ func cardIdentity(root *os.Root, file *os.File) (string, error) {
 	}
 	return importSHA(fmt.Appendf(nil, "%d/%d/%d/%d/%d/%d", d.Dev, d.Ino, f.Ino, f.Size, f.Mtim.Nano(), f.Ctim.Nano())), nil
 }
+
+func cardMetadataIssue(base, entry os.FileInfo) string {
+	d, ok := base.Sys().(*syscall.Stat_t)
+	f, valid := entry.Sys().(*syscall.Stat_t)
+	switch {
+	case !ok || !valid:
+		return "metadata_unavailable"
+	case f.Dev != d.Dev:
+		return "different_volume"
+	case !entry.IsDir() && f.Nlink != 1:
+		return "multiple_links"
+	}
+	return ""
+}
