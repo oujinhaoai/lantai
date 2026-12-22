@@ -84,41 +84,58 @@ func AnalyzeDependencyFiles(ctx context.Context, in DependencySelection, directo
 // already pinned workspace. A renamed parent/symlink cannot redirect reads to
 // private files outside that configured root.
 func AnalyzeDependencyWorkspace(ctx context.Context, in DependencySelection, workspace *os.Root, directory string) (DependencyReport, error) {
+	var report DependencyReport
+	err := withWorkspaceDirectory(workspace, directory, func(root *os.Root) error {
+		if root == nil {
+			return os.ErrNotExist
+		}
+		var err error
+		report, err = analyzeDependencyRoot(ctx, in, root)
+		return err
+	})
+	return report, err
+}
+
+// withWorkspaceDirectory never creates the selected directory. A missing
+// directory is passed as nil so a workset audit can still report each absence.
+func withWorkspaceDirectory(workspace *os.Root, directory string, read func(*os.Root) error) error {
 	if workspace == nil {
-		return DependencyReport{}, worksetInvalid("selected workspace required")
+		return worksetInvalid("selected workspace required")
 	}
 	name := filepath.FromSlash(directory)
 	if directory != "." {
 		if err := worksetPath(directory); err != nil {
-			return DependencyReport{}, err
+			return err
 		}
 		if err := checkWorksetTarget(workspace, directory, true); err != nil {
-			return DependencyReport{}, err
+			return err
 		}
 	}
 	root, err := workspace.OpenRoot(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return read(nil)
+	}
 	if err != nil {
-		return DependencyReport{}, err
+		return err
 	}
 	defer root.Close()
 	selected, err := root.Stat(".")
 	if err != nil {
-		return DependencyReport{}, err
+		return err
 	}
-	report, err := analyzeDependencyRoot(ctx, in, root)
-	if err != nil {
-		return report, err
+	if err := read(root); err != nil {
+		return err
 	}
 	if directory != "." {
 		if err := checkWorksetTarget(workspace, directory, true); err != nil {
-			return report, err
+			return err
 		}
 	}
 	current, err := workspace.Lstat(name)
 	if err != nil || !current.IsDir() || !os.SameFile(selected, current) {
-		return report, worksetConflict("selected dependency directory changed")
+		return worksetConflict("selected dependency directory changed")
 	}
-	return report, nil
+	return nil
 }
 func analyzeDependencyRoot(ctx context.Context, in DependencySelection, root *os.Root) (DependencyReport, error) {
 	if len(in.Paths) < 1 || len(in.Paths) > MaxDependencyFiles {

@@ -2073,6 +2073,17 @@
       "classification": "cli_mcp"
     },
     {
+      "id": "worksetHandoff",
+      "cli": [
+        "asset workset handoff"
+      ],
+      "mcp": [
+        "workset_handoff"
+      ],
+      "skill": [],
+      "classification": "cli_mcp"
+    },
+    {
       "id": "worksetPlan",
       "cli": [
         "asset workset plan"

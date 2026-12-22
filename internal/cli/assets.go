@@ -24,6 +24,7 @@ const assetHelp = `素材管理（现有公共 API 与显式本地副本，不�
   asset dependencies --input SELECTION.json --directory SOURCE --output REPORT
   asset comfy-preflight --input REQUEST.json --directory SOURCE [--output REPORT]
   asset workset audit --input RECEIPT.json --directory WORKING_COPY [--output REPORT]
+  asset workset handoff --input REQUEST.json --directory WORKING_COPY
   asset import audit --input PLAN.json --directory SOURCE [--output REPORT]
   asset derive --input JSON --directory VERIFIED_FILES --artifact FILE --output RECEIPT
   asset recovery-evidence prepare|save|open --input JSON --directory DIR --output FILE [--state FILE]
@@ -40,7 +41,8 @@ const assetHelp = `素材管理（现有公共 API 与显式本地副本，不�
   asset references copy --input PLAN --directory NOTES --destination COPY --output RECEIPT
   asset references rollback --input PLAN --directory COPY --destination ROLLBACK --post-cutover-refs FILE --output RECEIPT
 profile 输入为 {input: PushInput, profile: AssetProfile}；find 为 {filter: AssetFilter, options: AssetFindOptions}。
-profile、dependencies、comfy-preflight、workset audit、import preflight/plan/audit 和 references 不连接服务端；远端命令使用 --server、--session-file / LANTAI_SESSION_TOKEN。
+profile、dependencies、comfy-preflight、workset audit/handoff、import preflight/plan/audit 和 references 不连接服务端；远端命令使用 --server、--session-file / LANTAI_SESSION_TOKEN。
+workset handoff 只读私有 JSON 和工作副本，结果仅写标准输出。静态清单匹配不授予执行权，远端权利与原生重开须另验。
 公共选项：--ca-file PEM、--allow-http（仅loopback开发）、--output FILE（私有JSON结果）。
 import 不移动/删除源文件；apply 是显式写入口，先审阅 plan；verify 写入独立验证目录。
 SD 卡模式用 schema 和 card {project_id,batch_id,rights} 生成逐文件计划，apply 必须传入审阅时的 --approved-digest。部分回执请保留，续跑选新输出文件。
@@ -107,6 +109,9 @@ func runAssets(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	}
 	if o.approvedDigest != "" && name != "import-apply" {
 		return writeError(stderr, usage("--approved-digest is only for asset import apply"))
+	}
+	if name == "workset-handoff" && o.output != "" {
+		return writeError(stderr, usage("workset handoff is read-only and writes JSON to stdout only"))
 	}
 	// Decode this once before pinning an output: rollback's original source
 	// root is in the plan, not --directory (which names the managed copy).
@@ -203,6 +208,18 @@ func runAssets(ctx context.Context, args []string, stdout, stderr io.Writer) int
 
 func executeAsset(ctx context.Context, name string, o assetOptions) (any, error) {
 	switch name {
+	case "workset-handoff":
+		if o.input == "" || o.directory == "" {
+			return nil, usage("workset handoff requires --input REQUEST.json --directory WORKING_COPY")
+		}
+		report, err := client.InspectWorksetHandoff(ctx, o.input, o.directory, nil)
+		if err != nil {
+			return nil, err
+		}
+		if len(report.Blockers) != 0 {
+			err = errcode.New(errcode.PreconditionFailed, "review handoff blockers in the local report")
+		}
+		return report, err
 	case "metadata-plan", "metadata-apply":
 		if o.output == "" {
 			return nil, usage("metadata batch requires --output")

@@ -105,6 +105,8 @@ MCP 补充任务管理、显式 Flow 派发、Run 取消/对账、Job 操作与�
 
 `asset dependencies` / MCP `dependency_analyze` 为明确选中的 OBJ/MTL/ComfyUI 文本提供有界、摘要绑定的依赖候选，保留未知项且不加载外部内容；见[选定依赖分析](docs/contracts/selected-dependencies.md)。
 
+`asset workset handoff` 和本地 stdio MCP `workset_handoff` 提供[只读交接清单](docs/contracts/selected-dependencies.md#工作集只读交接清单)。人和 Agent 可分别核对历史回执、本机字节和自备的 ComfyUI 静态清单。用 `lantai mcp --handoff-only --workspace DIR` 离线启动。清单不检查远端权利、不测试原生重开，也不授予执行权。
+
 CLI/MCP 已提供私人固定工作集记录的列举、保存/重开、原状态返库和显式采纳；旧引用保持固定，实际核心回执与当前用途复验后才准备新记录，见[工作集契约](docs/contracts/workset.md#私人工作集记录与明确返库)。
 
 素材详情提供显式本地 MP4/WebM 三个定点帧、32 MiB 内 PCM16/24 WAV 峰值概览与可选单样本帧数值核读，以及受限内嵌 GLB 网格线框；冻结版本比较后可选择共同图片并排。按当前用途检查、完整 SHA 与有界处理，仅本页查看，不自动入藏或审定，不提供采样精确编辑、真实 DCC/GPU 渲染或通用转码。见[媒体派生](docs/contracts/asset-derivations.md)。

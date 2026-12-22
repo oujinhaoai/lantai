@@ -106,6 +106,8 @@ The opt-in local [`runner text`](docs/contracts/production-runner.md) (Chinese) 
 
 `asset dependencies` / MCP `dependency_analyze` provide bounded, hash-bound dependency candidates for explicitly selected OBJ/MTL/ComfyUI text. Unknown items remain unresolved and external contents are never loaded. See [selected dependency analysis](docs/contracts/selected-dependencies.md) (Chinese).
 
+`asset workset handoff` and local stdio MCP `workset_handoff` provide a [read-only handoff checklist](docs/contracts/selected-dependencies.md#工作集只读交接清单) (Chinese). People and agents can inspect historical receipt membership, current local bytes and a supplied static ComfyUI inventory separately. Start offline with `lantai mcp --handoff-only --workspace DIR`. The checklist leaves remote rights unobserved and native reopening untested. It never authorizes execution.
+
 CLI/MCP provide private fixed-workset record discovery, save/reopen, original-state return and explicit adoption. Existing references stay pinned; actual core receipts and current purposes are checked before preparing a new record. See the [workset contract](docs/contracts/workset.md#私人工作集记录与明确返库) (Chinese).
 
 Asset details offer explicit local MP4/WebM time-sampled frames, PCM16/24 WAV peak overviews with optional single-sample-frame readback (up to 32 MiB), and restricted embedded GLB mesh wireframes. Fixed-version comparisons can show a selected common image side-by-side. Current purpose and full SHA are checked, processing is bounded, and the preview does not submit or approve assets. This is not sample-accurate editing, general transcoding, or real DCC/GPU rendering. See [media derivations](docs/contracts/asset-derivations.md) (Chinese).

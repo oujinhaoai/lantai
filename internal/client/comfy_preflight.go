@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -75,34 +76,66 @@ func comfyKnownLoader(name string) (comfyLoader, bool) {
 	return comfyLoader{}, false
 }
 
+func comfyModelCategory(category string) bool {
+	return category == "checkpoints" || category == "loras" || category == "vae"
+}
+
+func validateComfySelection(in ComfyPreflightInput) error {
+	if err := worksetPath(in.Workflow); err != nil {
+		return err
+	}
+	if !strings.EqualFold(filepath.Ext(in.Workflow), ".json") {
+		return worksetInvalid("select a ComfyUI JSON workflow")
+	}
+	for k, root := range in.ModelRoots {
+		if !comfyModelCategory(k) {
+			return worksetInvalid("unknown ComfyUI model root category")
+		}
+		if root == "" {
+			return worksetInvalid("explicit model root cannot be empty")
+		}
+		if root != "." {
+			if err := worksetPath(root); err != nil {
+				return err
+			}
+		}
+	}
+	if in.ComfyInputRoot != "" && in.ComfyInputRoot != "." {
+		return worksetPath(in.ComfyInputRoot)
+	}
+	return nil
+}
+
+type comfyGraph struct {
+	nodes  []any
+	ui     bool
+	sha256 string
+}
+
+func readComfyGraph(ctx context.Context, root *os.Root, workflow string, index map[string]ComfyPreflightMatch) (comfyGraph, error) {
+	files, err := readDependencySources(ctx, root, []string{workflow})
+	if err != nil {
+		return comfyGraph{}, err
+	}
+	raw := files[0].Bytes
+	if !utf8.Valid(raw) || bytes.IndexByte(raw, 0) >= 0 {
+		return comfyGraph{}, worksetInvalid("ComfyUI workflow requires UTF-8 JSON without NUL")
+	}
+	sha := importSHA(raw)
+	if wf, ok := index[workflow]; ok && (wf.SHA256 != sha || wf.Size != int64(len(raw))) {
+		return comfyGraph{}, worksetInvalid("selected workflow differs from its fixed receipt file")
+	}
+	nodes, ui, err := decodeComfyNodes(string(bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf})))
+	return comfyGraph{nodes, ui, sha}, err
+}
+
 // AnalyzeComfyPreflight reads exactly one selected regular JSON file. All
 // dependency checks use receipt metadata: no native runtime, transfer, file
 // probes, or authorization claims.
 func AnalyzeComfyPreflight(ctx context.Context, in ComfyPreflightInput, directory string) (ComfyPreflightReport, error) {
 	var out ComfyPreflightReport
-	if err := worksetPath(in.Workflow); err != nil {
+	if err := validateComfySelection(in); err != nil {
 		return out, err
-	}
-	if !strings.EqualFold(filepath.Ext(in.Workflow), ".json") {
-		return out, worksetInvalid("select a ComfyUI JSON workflow")
-	}
-	for k, root := range in.ModelRoots {
-		if k != "checkpoints" && k != "loras" && k != "vae" {
-			return out, worksetInvalid("unknown ComfyUI model root category")
-		}
-		if root == "" {
-			return out, worksetInvalid("explicit model root cannot be empty")
-		}
-		if root != "." {
-			if err := worksetPath(root); err != nil {
-				return out, err
-			}
-		}
-	}
-	if in.ComfyInputRoot != "" && in.ComfyInputRoot != "." {
-		if err := worksetPath(in.ComfyInputRoot); err != nil {
-			return out, err
-		}
 	}
 	index, spellings, instance, err := comfyReceiptInventory(in.Workset)
 	if err != nil {
@@ -120,40 +153,28 @@ func AnalyzeComfyPreflight(ctx context.Context, in ComfyPreflightInput, director
 		return out, worksetInvalid("ComfyUI source directory does not exist")
 	}
 	defer root.Close()
-	files, err := readDependencySources(ctx, root, []string{in.Workflow})
+	graph, err := readComfyGraph(ctx, root, in.Workflow, index)
 	if err != nil {
 		return out, err
 	}
-	raw := files[0].Bytes
-	if !utf8.Valid(raw) || bytes.IndexByte(raw, 0) >= 0 {
-		return out, worksetInvalid("ComfyUI workflow requires UTF-8 JSON without NUL")
-	}
-	nodes, ui, err := decodeComfyNodes(string(bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf})))
-	if err != nil {
-		return out, err
-	}
-	sha := importSHA(raw)
-	wf, inReceipt := index[in.Workflow]
-	if inReceipt && (wf.SHA256 != sha || wf.Size != int64(len(raw))) {
-		return out, worksetInvalid("selected workflow differs from its fixed receipt file")
-	}
+	_, inReceipt := index[in.Workflow]
 	out = ComfyPreflightReport{
-		Scope: "fixed-workset-receipt-only", Workflow: in.Workflow, WorkflowSHA256: sha,
+		Scope: "fixed-workset-receipt-only", Workflow: in.Workflow, WorkflowSHA256: graph.sha256,
 		WorkflowInReceipt: inReceipt, Format: "comfy-api",
 		WorksetInputDigest: in.Workset.InputDigest, WorksetInstanceID: instance,
 		Findings: []ComfyPreflightFinding{}, DraftEntries: []WorksetEntry{}, DraftDependencies: []WorksetDependency{},
 	}
-	if ui {
+	if graph.ui {
 		out.Format = "comfy-ui"
 	}
 	seenEntries := map[WorksetEntry]bool{}
 	seenPaths := map[string]bool{}
 	var requires []string
-	for i, node := range nodes {
+	for i, node := range graph.nodes {
 		if err := ctx.Err(); err != nil {
 			return ComfyPreflightReport{}, err
 		}
-		f, relevant := comfyPreflightNode(i+1, node, ui, in, index, spellings)
+		f, relevant := comfyPreflightNode(i+1, node, graph.ui, in, index, spellings)
 		if relevant {
 			out.Findings = append(out.Findings, f)
 		}

@@ -80,6 +80,10 @@ receipt, err := c.PullWorkset(ctx, in, directory, "production")
 
 这些测试使用本机 loopback 合成服务与临时目录，验证客户端协议和目录行为。真实服务联合入藏、Blender/ComfyUI 相对引用重开、九类素材以及新版本提交由集成夹具验收另行执行；本模块本身不宣称已完成真实软件兼容或目标 NAS 验收。
 
+## 本地交接
+
+将 completed 回执放入私有 JSON 的 `workset` 字段，使用 `lantai asset workset handoff --input REQUEST.json --directory WORKING_COPY` 或本地 stdio MCP `workset_handoff`。两者复用本机字节审计，逐项列出阻塞原因与后续动作。可显式选择一个 ComfyUI 工作流和静态运行时清单，字段、示例与分页规则见[工作集只读交接清单](selected-dependencies.md#工作集只读交接清单)。没有选择工作流时只复核声明的文件与依赖，运行时保持未观察。交接清单不会回写工作副本、签发授权或替代原生重开验证。
+
 ## 私人工作集记录与明确返库
 
 正式 CLI 与 MCP 复用网页的 `lantai.managed-workset/v1` 和 `lantai.workset-return/v1` 数据格式，以及原 `lantai.client-push/v1` 状态。配置档案仍由管理记录封装为私人 config 资产的真实 `record.json`；查询索引可能稍后更新，保存回执的精确资产/版本可直接重开。列表一次最多20项，依 `next_cursor` 继续。列表元数据与历史观察都不能代替实际文件核验。
