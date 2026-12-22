@@ -64,3 +64,55 @@ go test -count=1 -run '^TestShotAuditionCLI$' ./tests/integration
 配方。重读用同一份选择文件与新的输出目录。失败时保留现场，不自动修复或另选最新版。
 本地 audit 只证明本次文件检查，当前权利须联机复验。样例不生成影片，不执行配置中的命令，
 不审批、发布或推导真实声音权利。
+
+### 两镜头合成镜头板
+
+《纸船》样例用同一项目中的剧本、两幅底图、两段 PCM 测试音和两个独立制作 Flow。
+第一镜头放船，第二镜头让纸船停在灯下。第二镜头首版的船偏离灯光，退回后只移动这只船。
+[集成样例](../../tests/integration/shot_board_test.go)在临时空实例创建合成项目，调用真实入藏、
+任务、官方 corecheck、两名独立检查者和 HumanGrant 审阅入口，用独立 CLI 进程反复打开镜头板。
+在仓库根目录使用 Go、Python 3 和本机 loopback 即可复跑，测试结束后临时实例和工作副本一并清理。
+
+```sh
+go test -race -count=1 -v -run '^TestTwoShotBoardCLI$' ./tests/integration
+```
+
+| 时点 | shot-01 | shot-02 |
+|---|---|---|
+| 首次检查 | 第 1 版，技术 QA 通过，待人审 | 第 1 版，技术 QA 通过，待人审 |
+| 合成审阅人分别给出决定 | 批准并暂停在发布前 | `return`，台账显示 `changes_requested` |
+| 重交并重新质检 | 同一候选、审定记录及 Flow 修订 | 同一制作任务，新 attempt、第 2 版和新审阅目标，待人审 |
+| 两个独立测试分支 | 保持批准，未发布 | 分别验证 `approve` 和终止流程的 `reject`，均未发布 |
+
+**固定选择与来源。** [只读脚本](../../scripts/shot-board.py)只接收已准备好的本机合成项目。
+私有选择文件包含 `project_id` 和 `board`，打开第 2 版时另须给出 `previous`。两者均为
+`board.json` 的固定文件引用。每个引用完整记录 `instance_id`、`asset_id`、`version_id`、
+`manifest_digest`、`path` 和 `sha256`。取值来自提交回执及对应文件，不能用最新版本补齐。
+
+- 镜头板是一个 `config` 资产。文件记录 `series_id`、`episode_id`、`scene_id`、`revision`、
+  `script` 和有序 `shots`。剧本 `script.json` 是同场次的 `doc`，按顺序列出 `shot_id`、`order` 和 `line`。
+- 每镜记录 `shot_id`、`order`、`revision`、`flow_id`、`task_id`、`attempt_id`、`target_id`，
+  以及 `plate`、`audio`、`recipe`、`candidate` 四个固定引用。镜头板的 `uses` 指向剧本、
+  两份配方和两份候选。配方引用剧本、底图、测试音，固定模式 `synthetic_still`、用途
+  `production` 和 160×90 尺寸。候选 `candidate.png` 引用这三项输入及配方，与 Flow 输入一致。
+- 第 2 版镜头板及第二镜候选各自以原固定版本为基线。第一镜头全部字段、剧本及第二镜头的
+  输入、配方、Flow 和制作任务保持不变。原候选必须有同一 Flow 的退回历史、质检证据和原审阅目标。
+  跨镜头替用、旧板冒充当前轮次、缺失前版、错误摘要及依赖缺失均停止。
+
+**重读已有样例。** 使用仅限 loopback 的测试会话，输出目录必须尚不存在。以下变量指向仓库外
+的私有文件和目录，HTTPS 可另加 `--ca-file`。选择文件的构造见上述测试的 `open`。
+
+```sh
+python3 scripts/shot-board.py --lantai "$LANTAI" --server "$ORIGIN" \
+  --session-file "$SESSION" --selection "$SELECTION" --directory "$WORK/readback"
+"$LANTAI" asset workset audit --input "$WORK/readback/materials-receipt.json" \
+  --directory "$WORK/readback/materials"
+```
+
+`configs` 和 `materials` 分别保留镜头板及带入口和依赖的制作工作集，每次拉取都审计实际字节。
+修订版另用 `asset derive` 的 [image_compare](../contracts/asset-derivations.md#媒体评审首切片)
+复验两版 `archive_review` 权利，生成左侧退回版、右侧新版的 `comparison.png` 和独立回执。
+标准输出按镜头列出固定引用、`technical_qa` 和 `human_review`。技术结果来自当前 Flow
+及冻结证据，人审来自同一项目的 `resync` 审阅目标与版本状态，最多取十页、每页一百项。
+结果只代表本次分别读取的观察，写操作仍须由原领域复验。脚本不派发、不执行配方、不作决定或发布。
+样例只验证合成静帧、测试音和重读，完整包恢复、真实短片、音画连贯性及跨机制作仍待独立验收。
