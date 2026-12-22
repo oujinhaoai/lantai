@@ -3,11 +3,13 @@ package integration
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -65,33 +67,136 @@ func handoffFixture(t *testing.T, root, graph string) client.WorksetHandoffInput
 	}
 }
 
-// Check bytes, permissions, timestamps and directory contents, including the
-// request. A missing file must stay absent and no state/report can appear.
-func handoffSnapshot(t *testing.T, root string) map[string]any {
+type handoffEntry struct {
+	mode  fs.FileMode
+	mtime time.Time
+	sum   digest.Digest
+}
+
+// Check the whole workspace, including the request and directories.
+func handoffSnapshot(t *testing.T, work string) map[string]handoffEntry {
 	t.Helper()
-	out := map[string]any{}
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+	if st, err := os.Lstat(work); err != nil || !st.IsDir() {
+		t.Fatal("workspace root missing or no longer a directory", err)
+	}
+	root, err := os.OpenRoot(work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	out := map[string]handoffEntry{}
+	err = fs.WalkDir(root.FS(), ".", func(path string, _ fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		st, err := d.Info()
+		// On Windows, DirEntry.Info can retain a stale directory mtime after
+		// fixture creation (go.dev/issue/42637). Root.Lstat queries a fresh
+		// handle there and preserves link metadata on all platforms.
+		st, err := root.Lstat(path)
 		if err != nil {
 			return err
 		}
 		var data []byte
 		if st.Mode().IsRegular() {
-			data, err = os.ReadFile(path)
+			data, err = root.ReadFile(path)
 			if err != nil {
 				return err
 			}
 		}
-		out[path] = []any{st.Mode(), st.ModTime(), digest.Of(data)}
+		out[path] = handoffEntry{st.Mode(), st.ModTime(), digest.Of(data)}
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return out
+}
+
+func handoffDiff(before, after map[string]handoffEntry) string {
+	var changes []string
+	for path, old := range before {
+		now, ok := after[path]
+		if !ok {
+			changes = append(changes, fmt.Sprintf("%q: deleted", path))
+			continue
+		}
+		if old.mode != now.mode {
+			changes = append(changes, fmt.Sprintf("%q: mode %v -> %v", path, old.mode, now.mode))
+		}
+		if !old.mtime.Equal(now.mtime) {
+			changes = append(changes, fmt.Sprintf("%q: mtime %v -> %v", path, old.mtime.UTC(), now.mtime.UTC()))
+		}
+		if old.sum != now.sum {
+			changes = append(changes, fmt.Sprintf("%q: SHA-256 changed", path))
+		}
+	}
+	for path := range after {
+		if _, ok := before[path]; !ok {
+			changes = append(changes, fmt.Sprintf("%q: added", path))
+		}
+	}
+	slices.Sort(changes)
+	return strings.Join(changes, "\n")
+}
+
+func checkHandoffUnchanged(t *testing.T, work string, before map[string]handoffEntry, phase string) {
+	t.Helper()
+	if diff := handoffDiff(before, handoffSnapshot(t, work)); diff != "" {
+		t.Fatalf("workspace modified after %s:\n%s", phase, diff)
+	}
+}
+
+func TestWorksetHandoffSnapshot(t *testing.T) {
+	for _, tc := range []struct{ name, want string }{
+		{"read_only", ""},
+		{"added", `"copy/new": added`},
+		{"deleted", `"copy/input": deleted`},
+		{"bytes", `"copy/input": SHA-256 changed`},
+		{"file_mtime", `"copy/input": mtime`},
+		{"directory_mtime", `"copy": mtime`},
+		{"permissions", `"copy/input": mode`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			check := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			work := t.TempDir()
+			dir := filepath.Join(work, "copy")
+			file := filepath.Join(dir, "input")
+			check(os.Mkdir(dir, 0700))
+			check(os.WriteFile(file, []byte("old"), 0600))
+			before := handoffSnapshot(t, work)
+			switch tc.name {
+			case "read_only":
+				_, err := os.ReadFile(file)
+				check(err)
+				checkHandoffUnchanged(t, work, before, "read")
+				return
+			case "added":
+				check(os.WriteFile(filepath.Join(dir, "new"), nil, 0600))
+			case "deleted":
+				check(os.Remove(file))
+			case "bytes":
+				check(os.WriteFile(file, []byte("new"), 0600))
+				check(os.Chtimes(file, time.Time{}, before["copy/input"].mtime))
+			case "file_mtime":
+				check(os.Chtimes(file, time.Time{}, before["copy/input"].mtime.Add(-time.Hour)))
+			case "directory_mtime":
+				check(os.Chtimes(dir, time.Time{}, before["copy"].mtime.Add(-time.Hour)))
+			case "permissions":
+				// The owner write bit also toggles the Windows read-only attribute.
+				check(os.Chmod(file, 0400))
+				t.Cleanup(func() { check(os.Chmod(file, 0600)) })
+			}
+			diff := handoffDiff(before, handoffSnapshot(t, work))
+			if !strings.Contains(diff, tc.want) {
+				t.Fatalf("expected %q, got diff %q", tc.want, diff)
+			}
+		})
+	}
 }
 
 // No Lantai service, account, runtime or network listener. Both transports run
@@ -204,14 +309,13 @@ func TestWorksetHandoffCLIAndStdio(t *testing.T) {
 			if err := run.Run(); run.ProcessState == nil || run.ProcessState.ExitCode() != wantCode {
 				t.Fatalf("CLI %v: %s %s", err, stdout.String(), stderr.String())
 			}
+			checkHandoffUnchanged(t, work, before, "CLI")
 			args := map[string]any{"input_file": tc.name + "/request.json", "directory": tc.name + "/copy"}
 			r, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "workset_handoff", Arguments: args})
 			if err != nil || r.IsError != (wantCode != 0) {
 				t.Fatal("MCP status", err, string(mustJSON(r)))
 			}
-			if !reflect.DeepEqual(before, handoffSnapshot(t, work)) {
-				t.Fatal("workspace modified")
-			}
+			checkHandoffUnchanged(t, work, before, "stdio MCP")
 			for _, raw := range []string{stdout.String(), stderr.String(), string(mustJSON(r))} {
 				for _, secret := range []string{"PRIVATE-", work, "https://", "class_type", "widgets_values"} {
 					if strings.Contains(raw, secret) {
@@ -292,6 +396,7 @@ func TestWorksetHandoffCLIAndStdio(t *testing.T) {
 			if (args[0] == "mcp") != (err == nil) || bytes.Contains(raw, []byte("PRIVATE-")) || bytes.Contains(raw, []byte(work)) {
 				t.Fatalf("unexpected CLI result %s %v", raw, err)
 			}
+			checkHandoffUnchanged(t, work, before, "CLI help or invalid input")
 		}
 		for _, args := range []map[string]any{
 			{"input_file": "invalid.json", "directory": "copy"},
@@ -302,9 +407,7 @@ func TestWorksetHandoffCLIAndStdio(t *testing.T) {
 			if err != nil || !r.IsError || bytes.Contains(mustJSON(r), []byte("PRIVATE-")) || bytes.Contains(mustJSON(r), []byte(work)) {
 				t.Fatal("private or invalid MCP error", err, string(mustJSON(r)))
 			}
-		}
-		if !reflect.DeepEqual(before, handoffSnapshot(t, work)) {
-			t.Fatal("error path wrote files")
+			checkHandoffUnchanged(t, work, before, "invalid stdio MCP input")
 		}
 	})
 	t.Run("bounded_pages", func(t *testing.T) {
