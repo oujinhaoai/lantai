@@ -13,6 +13,7 @@ personal scripts. Public CLI/API remain alternatives when the task permits.
 | Update descriptions/rights evidence | `metadata set --if-match ETAG --idempotency-key KEY --input FILE`, `rights evidence/assert/cancel`; matching MCP tools | Current revision, stable key, core-accepted result; no implicit rights relaxation |
 | Import selected assets | `asset import plan/apply/verify`; `import_plan`, `import_apply`, `import_verify` | Original reviewed plan/state, every item, separate fresh remote byte verification |
 | Fixed working copy | `asset workset plan/pull`; `workset_plan`, `workset_pull` | Exact versions, entrypoints/dependencies, file hashes; plan performs no transfer |
+| Offline handoff | `asset workset handoff` or `workset_handoff` via `lantai mcp --handoff-only --workspace DIR` | Private request with a completed receipt in `workset`, optional selected graph and static inventory. Inspect every blocker. Remote rights and native reopening remain separate. Never infer execution authority. |
 | Private records / migration batches | CLI management prepare/save/read/revise/list/check/batch-create/batch-revise; MCP management_prepare, management_save, management_read, management_read_chunk, management_revise, management_list, management_check, management_batch_create, management_batch_revise | Actual record.json and original config/base; current core check is separate from stored observations |
 | Workset record / return | CLI asset workset list/open/record-prepare/record-save/return-prepare/return-apply/adopt-prepare; MCP workset_record_list, workset_record_open, workset_record_prepare, workset_record_save, workset_return_prepare, workset_return_apply, workset_adopt_prepare | Original fixed input and Push keys; returned bytes never revise old references until explicit adoption and save |
 | Conditional bulk metadata | CLI asset metadata plan/apply; MCP metadata_batch_plan, metadata_batch_apply, metadata_batch_report_page | Explicit assets/patch, frozen revisions, every row and original key; same-key replay plus fresh full metadata check, preserve unknown extra |
@@ -44,6 +45,11 @@ private `output_file`; import apply retains `state_directory`, verify additional
 retains `report_file`, separate `destination` and explicit `purpose`. Plan/source/
 state/output roots cannot overlap. A missing workspace leaves remote discovery
 available but does not authorize local I/O.
+
+For `workset_handoff`, supply only workspace-relative `input_file` and `directory`.
+Read the structured report even on a blocked result. Follow `next_offset` with
+the original `report_sha256` as `expected_sha256`. This tool has no output file.
+Do not query ComfyUI or scan for models to fill gaps in the user's inventory.
 
 Chunk continuation uses original `expected_sha256`, byte offset and declared
 total length; assemble bytes and verify the whole response before parsing. That

@@ -411,13 +411,42 @@ func prepareComfyPrompt(ctx context.Context, c *localComfy, p ComfyProductionPla
 	if importSHA(raw) != report.WorkflowSHA256 {
 		return errcode.New(errcode.HashMismatch, "workflow changed after preflight")
 	}
-	if _, err = canonjson.Canonicalize(raw); err != nil {
+	return j.bindComfyGraph(raw, report.WorkflowSHA256, func(name string, loader comfyLoader, literal string) error {
+		var defs map[string]struct {
+			Input struct {
+				Required map[string][]json.RawMessage `json:"required"`
+			} `json:"input"`
+		}
+		if err := c.request(ctx, http.MethodGet, "/object_info/"+name, nil, &defs); err != nil {
+			return err
+		}
+		values := defs[name].Input.Required[loader.field]
+		var choices []string
+		found := false
+		if len(values) > 0 && json.Unmarshal(values[0], &choices) == nil {
+			for _, choice := range choices {
+				if choice == literal {
+					found = true
+				}
+			}
+		}
+		if !found {
+			return runnerInvalid("fixed loader input is not advertised by selected runtime")
+		}
+		return nil
+	})
+}
+
+// Static handoff can reconstruct the exact submitted graph without querying
+// object_info. Only the production path performs the additional live check.
+func (j *comfyJournal) bindComfyGraph(raw []byte, workflowSHA string, checkLoader func(string, comfyLoader, string) error) error {
+	if _, err := canonjson.Canonicalize(raw); err != nil {
 		return err
 	}
 	var graph map[string]map[string]any
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
-	if err = decoder.Decode(&graph); err != nil || len(graph) < 1 || len(graph) > 16 {
+	if err := decoder.Decode(&graph); err != nil || len(graph) < 1 || len(graph) > 16 {
 		return runnerInvalid("invalid or oversized API graph")
 	}
 	for nodeID, node := range graph {
@@ -450,37 +479,22 @@ func prepareComfyPrompt(ctx context.Context, c *localComfy, p ComfyProductionPla
 			if !ok {
 				return runnerInvalid("loader input must be a fixed literal")
 			}
-			var defs map[string]struct {
-				Input struct {
-					Required map[string][]json.RawMessage `json:"required"`
-				} `json:"input"`
-			}
-			if err = c.request(ctx, http.MethodGet, "/object_info/"+name, nil, &defs); err != nil {
-				return err
-			}
-			values := defs[name].Input.Required[loader.field]
-			var choices []string
-			found := false
-			if len(values) > 0 && json.Unmarshal(values[0], &choices) == nil {
-				for _, choice := range choices {
-					if choice == literal {
-						found = true
-					}
+			if checkLoader != nil {
+				if err := checkLoader(name, loader, literal); err != nil {
+					return err
 				}
-			}
-			if !found {
-				return runnerInvalid("fixed loader input is not advertised by selected runtime")
 			}
 		}
 	}
 	if j.SaveNode == "" {
 		return runnerInvalid("exactly one SaveImage node required")
 	}
+	var err error
 	j.Graph, err = canonjson.CanonicalizeValue(graph)
 	if err != nil {
 		return err
 	}
-	j.GraphDigest, j.WorkflowSHA256 = digest.Of(j.Graph), report.WorkflowSHA256
+	j.GraphDigest, j.WorkflowSHA256 = digest.Of(j.Graph), workflowSHA
 	return nil
 }
 
@@ -573,6 +587,11 @@ func (j *comfyJournal) outputNames(directory string) []string {
 	return names
 }
 
+func (j *comfyJournal) outputNameMatches(name string) bool {
+	return filepath.Base(name) == name && strings.HasPrefix(name, "lantai-"+j.PromptID+"_") &&
+		strings.HasSuffix(name, ".png") && worksetPath("output/"+name) == nil
+}
+
 func (j *comfyJournal) capture(ctx context.Context, p ComfyProductionPlan, h *comfyHistory, directory, state string) error {
 	if err := verifyProductionWorkset(ctx, j.Workset, directory); err != nil {
 		return err
@@ -582,8 +601,7 @@ func (j *comfyJournal) capture(ctx context.Context, p ComfyProductionPlan, h *co
 		return runnerInvalid("one exact SaveImage output required")
 	}
 	f := out.Images[0]
-	if f.Type != "output" || f.Subfolder != "" || filepath.Base(f.Filename) != f.Filename ||
-		!strings.HasPrefix(f.Filename, "lantai-"+j.PromptID+"_") || !strings.HasSuffix(f.Filename, ".png") || worksetPath("output/"+f.Filename) != nil {
+	if f.Type != "output" || f.Subfolder != "" || !j.outputNameMatches(f.Filename) {
 		return runnerInvalid("history output does not belong to the recorded attempt")
 	}
 	root, err := openWorksetRoot(directory, false)
@@ -607,20 +625,39 @@ func (j *comfyJournal) capture(ctx context.Context, p ComfyProductionPlan, h *co
 	if err != nil || int64(len(raw)) > p.MaxOutputBytes {
 		return runnerInvalid("output exceeds byte budget")
 	}
-	cfg, err := png.DecodeConfig(bytes.NewReader(raw))
-	if err != nil || cfg.Width != p.Width || cfg.Height != p.Height {
-		return runnerInvalid("output dimensions or format failed technical QA")
-	}
-	if _, err = png.Decode(bytes.NewReader(raw)); err != nil {
-		return runnerInvalid("output PNG failed decoding")
+	if err = checkComfyPNG(raw, p.Width, p.Height); err != nil {
+		return err
 	}
 	if err = checkWorksetRoot(directory, root); err != nil {
 		return err
 	}
 	j.ImageSHA = importSHA(raw)
-	record := map[string]any{"contract": "lantai.client-comfy-render/v1", "prompt_id": j.PromptID, "comfy_version": p.Version,
-		"workflow": p.Workflow, "workflow_sha256": j.WorkflowSHA256, "submitted_graph": j.Graph, "graph_digest": j.GraphDigest, "input_digest": j.Workset.InputDigest, "fixed_inputs": j.Workset.Entries,
-		"output":       map[string]any{"filename": f.Filename, "sha256": j.ImageSHA, "size": len(raw), "width": cfg.Width, "height": cfg.Height},
+	evidence, err := j.renderRecord(p.Version, p.Workflow, f.Filename, len(raw), p.Width, p.Height)
+	if err != nil {
+		return err
+	}
+	j.RecordSHA = importSHA(evidence)
+	if err = WritePrivate(filepath.Join(state, "rendered.png"), raw); err != nil {
+		return err
+	}
+	return WritePrivate(filepath.Join(state, "run.json"), evidence)
+}
+
+func checkComfyPNG(raw []byte, width, height int) error {
+	cfg, err := png.DecodeConfig(bytes.NewReader(raw))
+	if err != nil || cfg.Width != width || cfg.Height != height {
+		return runnerInvalid("output dimensions or format failed technical QA")
+	}
+	if _, err = png.Decode(bytes.NewReader(raw)); err != nil {
+		return runnerInvalid("output PNG failed decoding")
+	}
+	return nil
+}
+
+func (j *comfyJournal) renderRecord(version, workflow, filename string, size, width, height int) ([]byte, error) {
+	record := map[string]any{"contract": "lantai.client-comfy-render/v1", "prompt_id": j.PromptID, "comfy_version": version,
+		"workflow": workflow, "workflow_sha256": j.WorkflowSHA256, "submitted_graph": j.Graph, "graph_digest": j.GraphDigest, "input_digest": j.Workset.InputDigest, "fixed_inputs": j.Workset.Entries,
+		"output":       map[string]any{"filename": filename, "sha256": j.ImageSHA, "size": size, "width": width, "height": height},
 		"technical_qa": "png_decode_dimensions_pass", "human_review": "not_performed"}
 	if j.NodeID != "" {
 		record["node_id"] = j.NodeID
@@ -630,16 +667,7 @@ func (j *comfyJournal) capture(ctx context.Context, p ComfyProductionPlan, h *co
 		}
 	}
 	// Do not write private deployment origins to the archived run record.
-
-	evidence, err := json.Marshal(record)
-	if err != nil {
-		return err
-	}
-	j.RecordSHA = importSHA(evidence)
-	if err = WritePrivate(filepath.Join(state, "rendered.png"), raw); err != nil {
-		return err
-	}
-	return WritePrivate(filepath.Join(state, "run.json"), evidence)
+	return json.Marshal(record)
 }
 
 // RunComfyProduction performs an explicit single render and idempotent archive.

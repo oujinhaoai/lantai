@@ -1,37 +1,15 @@
 #!/usr/bin/env python3
 """One synthetic shot. Run exclusively against an isolated loopback project."""
-import argparse
 import hashlib
 import io
 import json
-import os
 from pathlib import Path
 import re
 import struct
-import subprocess
-import sys
-from urllib.parse import urlsplit
 import wave
 import zlib
 
-
-class Stop(Exception):
-    pass
-
-
-def require(ok, message):
-    if not ok:
-        raise Stop(message)
-
-
-def encode(value):
-    return json.dumps(value, sort_keys=True, indent=2).encode() + b"\n"
-
-
-def write(path, data):
-    with path.open("xb") as stream:
-        stream.write(data if isinstance(data, bytes) else encode(data))
-    return path
+from shot_cli import encode, parser_for_sample, pull, require, run_sample, workset, write
 
 
 def tone(hz):
@@ -48,15 +26,6 @@ def frame():
         return struct.pack(">I", len(data)) + key + data + struct.pack(">I", zlib.crc32(key + data))
     return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 32, 18, 8, 2, 0, 0, 0))
             + chunk(b"IDAT", zlib.compress((b"\0" + b"\x18\x57\x70" * 32) * 18)) + chunk(b"IEND", b""))
-
-
-def entry(dest, ref):
-    return {"destination": dest, "asset_id": ref["asset_id"], "version_id": ref["version_id"]}
-
-
-def workset(refs):
-    return {"schema": "lantai.client-workset/v1",
-            "entries": [entry(dest, ref) for dest, ref in refs.items()]}
 
 
 def recipe(inputs):
@@ -114,25 +83,10 @@ def reopen(cli, args, root):
                 content["asset_type"] == kind and len(files) == 1 and files[0]["path"] == path and
                 files[0]["sha256"] == ref["sha256"], "项目、类型、文件依赖或固定摘要不符")
 
-    def pull(spec, label, refs):
-        plan = write(root / (label + ".json"), spec)
-        target = root / label
-        result = cli("asset", "workset", "pull", "--input", plan, "--directory", target,
-                     "--purpose", "production")
-        require(result["state"] == "completed" and result["file_count"] == len(refs), "工作集依赖不完整")
-        for dest, ref in refs.items():
-            data = (target / dest / ref["path"]).read_bytes()
-            require(hashlib.sha256(data).hexdigest() == ref["sha256"], "实际文件与固定摘要不符")
-        receipt = write(root / (label + "-receipt.json"), result)
-        audit = cli("asset", "workset", "audit", "--input", receipt, "--directory", target)
-        require(audit["complete"], "本地工作集缺少依赖或文件被替换")
-        write(root / (label + "-audit.json"), audit)
-        return target
-
     configs = {"shot": selected["shot"], "recipe": selected["selected_recipe"]}
     for dest, ref in configs.items():
         validate(ref, dest + ".json", "config")
-    check = pull(workset(configs), "review", configs)
+    check = pull(cli, root, workset(configs), "review", configs)
     shot = json.loads((check / "shot/shot.json").read_bytes())
     candidates = shot["auditions"]
     inputs = selected["inputs"]
@@ -156,18 +110,13 @@ def reopen(cli, args, root):
         grant = cli("download-link", "--asset", ref["asset_id"], "--version", ref["version_id"],
                     "--path", ref["path"], "--purpose", "production")
         require(grant["sha256"] == ref["sha256"], "用途授权与固定摘要不符")
-    pull(spec, "production", refs)
+    pull(cli, root, spec, "production", refs)
     return {"choice": selected["choice"], "shot": selected["shot"], "entries": spec["entries"],
             "purpose": "production", "local_audit": "complete"}
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--lantai", type=Path, required=True)
-    parser.add_argument("--server", required=True)
-    parser.add_argument("--session-file", type=Path, required=True)
-    parser.add_argument("--ca-file", type=Path)
-    parser.add_argument("--directory", type=Path, required=True)
+if __name__ == "__main__":
+    parser = parser_for_sample(__doc__)
     commands = parser.add_subparsers(required=True)
     seed = commands.add_parser("create")
     seed.add_argument("--project", required=True)
@@ -176,39 +125,4 @@ def main():
     read = commands.add_parser("open")
     read.add_argument("--selection", type=Path, required=True)
     read.set_defaults(action=reopen)
-    args = parser.parse_args()
-    origin = urlsplit(args.server)
-    require(origin.hostname in ("127.0.0.1", "::1", "localhost") and origin.scheme in ("http", "https")
-            and not origin.username and not origin.password, "仅限合成 loopback 实例")
-    auth = ["--server", args.server, "--session-file", args.session_file]
-    if origin.scheme == "http":
-        auth.append("--allow-http")
-    if args.ca_file:
-        auth.extend(["--ca-file", args.ca_file])
-
-    def cli(*command):
-        result = subprocess.run([args.lantai.resolve(), *command, *auth], capture_output=True,
-                                env={k: v for k, v in os.environ.items() if not k.startswith("LANTAI_")})
-        if result.returncode:
-            try:
-                code = json.loads(result.stderr)["error"]["code"]
-            except (KeyError, ValueError, TypeError):
-                code = "CLI_ERROR"
-            if not isinstance(code, str) or not re.fullmatch("[A-Z_]{1,64}", code):
-                code = "CLI_ERROR"
-            raise Stop(f"{command[0]} {code}，请核对固定版本、依赖与当前用途授权")
-        return json.loads(result.stdout)
-
-    os.umask(0o077)
-    require(not args.directory.is_symlink() and not args.directory.exists(), "需使用新的独立目录")
-    args.directory.mkdir()
-    print(json.dumps(args.action(cli, args, args.directory.resolve())))
-
-
-if __name__ == "__main__":
-    try:
-        main()
-    except Stop as error:
-        sys.exit("停止：" + str(error))
-    except (KeyError, OSError, ValueError, TypeError, AttributeError):
-        sys.exit("停止：缺少依赖、文件不可用或固定记录无效")
+    run_sample(parser)

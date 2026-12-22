@@ -22,7 +22,7 @@ T05/T06 的 M1 交付为任务、流程与执行协议、状态判定、静态�
 
 [SD 卡只读清单](docs/contracts/asset-import.md#先看清单再独立选入)使用 `asset import preflight` 检查配对、缺搭档和阻塞项。仍须明确选择目录并审阅正式计划。
 
-管理员可用 [`backups show` 和 `backups download`](docs/contracts/backup-clients.md#原任务的发布与下载诊断) 诊断发布与下载、按原任务安全重试。网页支持本地大小核对。[一镜头三份试音](docs/design/production-next-slices.md#在隔离实例运行试音样例)用合成资料演示明确选择、固定版本、用途复验与工作集审计。
+管理员可用 [`backups show` 和 `backups download`](docs/contracts/backup-clients.md#原任务的发布与下载诊断) 诊断发布与下载、按原任务安全重试。网页支持本地大小核对。[一镜头三份试音](docs/design/production-next-slices.md#在隔离实例运行试音样例)用合成资料演示明确选择、固定版本、用途复验与工作集审计。[两镜头短剧样例](docs/design/production-next-slices.md#两镜头合成镜头板)用真实 CLI 核对脚本、静帧和测试音频，分别查看并行质检与人审，比较第二镜头退回前后的固定候选。
 
 远程 CLI 的 `download-link` 与 `backups download-link`、stdio MCP 的 `resource_download_link` 与 `backup_download_link` 可获取限时下载描述符（URL、摘要、大小、有效期及必要请求头）；下载仍绑定原会话，整馆备份另须本人管理员的精确包批准。使用与边界见[下载链接](docs/contracts/download-links.md)。
 
@@ -101,9 +101,13 @@ MCP 补充任务管理、显式 Flow 派发、Run 取消/对账、Job 操作与�
 
 显式本机 `runner comfy` 提供[固定素材 ComfyUI 生产回收](docs/contracts/comfy-production.md) 首切片：固定工作集、单次渲染 attempt、对账、技术质检与来源绑定入藏；`runner comfy-status` 只读原 attempt。可选已授权登记与 boot 证据不证明远程节点身份或未执行；归档幂等不等同渲染去重，v0.47.0 合成支持、实际模型/GPU/跨机另验。
 
+`runner handoff-prepare/receipt/reconcile/status` 提供[固定制作交接对账](docs/contracts/comfy-production.md#跨机制作交接对账)。原机离线提取脱敏回执，接收方按当前设备登记、任务与运行核对原 attempt、输入和返回 PNG。断联保留未决，技术观察不授予执行或审定权。仅本机合成验证。
+
 显式本机 `runner text` 提供[受控文稿 Runner](docs/contracts/production-runner.md)：选择一项未领取过的新文稿任务，沿用服务端租约、预算、检查点和交付；回执关联封存结果、固定版本及可用 `pull` 独立核验的 SHA-256。固定合成探针仅用隔离 Hermes 与 loopback 模型夹具验证，不代表真实 OpenAI 推理或计费；不自动派发、审定或发布。
 
 `asset dependencies` / MCP `dependency_analyze` 为明确选中的 OBJ/MTL/ComfyUI 文本提供有界、摘要绑定的依赖候选，保留未知项且不加载外部内容；见[选定依赖分析](docs/contracts/selected-dependencies.md)。
+
+`asset workset handoff` 和本地 stdio MCP `workset_handoff` 提供[只读交接清单](docs/contracts/selected-dependencies.md#工作集只读交接清单)。人和 Agent 可分别核对历史回执、本机字节和自备的 ComfyUI 静态清单。用 `lantai mcp --handoff-only --workspace DIR` 离线启动。清单不检查远端权利、不测试原生重开，也不授予执行权。
 
 CLI/MCP 已提供私人固定工作集记录的列举、保存/重开、原状态返库和显式采纳；旧引用保持固定，实际核心回执与当前用途复验后才准备新记录，见[工作集契约](docs/contracts/workset.md#私人工作集记录与明确返库)。
 
@@ -115,7 +119,7 @@ CLI/MCP 已提供私人固定工作集记录的列举、保存/重开、原状�
 
 [SD 卡批量导入](docs/contracts/asset-import.md#sd-卡逐文件入藏)在 macOS/Linux 的 CLI 与 stdio MCP 上沿用 `asset import plan/apply/verify`，按源相对路径分别记录 RAW、JPEG、WAV 和配对关系。执行需独立确认计划摘要，原状态可续办并核验固定版本。Runner 只读视图按证据区分等待授权、输入欠缺、执行未知和产物待核验，提供查询原尝试、Job 和 Runner 回执的命令。节点登记不表示在线。
 
-`asset workset audit` 复验固定工作集本机实际字节及依赖，`asset import audit` 复验原计划并按声明项目估算重复字节；不授予远程权限、不自动合并/删除。后续跨机、多模态与短剧[分阶段设计](docs/design/production-next-slices.md)尚未实施。
+`asset workset audit` 复验固定工作集本机实际字节及依赖，`asset import audit` 复验原计划并按声明项目估算重复字节；不授予远程权限、不自动合并/删除。真实跨机制作、多模态检索和短片交付仍按[分阶段设计](docs/design/production-next-slices.md)另验。
 
 现行完整备份格式和独立恢复不变；管理员本机 `backup-evaluate` 只读核验两份同实例/代次完整包或兼容快照，估算相同不可变 CAS 字节；`backup-store import/export` 在本机 macOS/Linux 专用私有目录中离线导入已经完成的包，复用已核验 CAS 原件并逐点导出字节完全相同的独立完整包。另有显式构建标签的[在线增量合成验证](docs/design/incremental-backup-evaluation.md#在线增量合成首切片)，测试二进制支持 stdin 手动验证和按原 ID 的重启对账，分别列出共享点完成与独立包核验结果。实验不接入现有管理 API、界面、在线命令或计划，不引入 GC 或新恢复格式。
 

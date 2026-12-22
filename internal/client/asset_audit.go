@@ -5,13 +5,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"github.com/oujinhaoai/lantai/internal/contract/digest"
-	"github.com/oujinhaoai/lantai/internal/contract/ids"
 	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"sort"
+
+	"github.com/oujinhaoai/lantai/internal/contract/digest"
+	"github.com/oujinhaoai/lantai/internal/contract/ids"
 )
 
 type LocalWorksetFileAudit struct {
@@ -42,41 +43,69 @@ type LocalWorksetAudit struct {
 	SourceRetirementAuthorized bool                          `json:"source_retirement_authorized"`
 }
 
+func newLocalWorksetAudit(receipt WorksetReceipt) LocalWorksetAudit {
+	return LocalWorksetAudit{Schema: "lantai.client-workset-local-audit/v1", InputDigest: receipt.InputDigest, Files: []LocalWorksetFileAudit{}, Dependencies: []LocalWorksetDependencyAudit{}}
+}
+
 // AuditLocalWorkset rechecks only the exact receipt inventory, no unselected
 // payload discovery, URL access, server grant, native app, repair or overwrite.
 func AuditLocalWorkset(ctx context.Context, receipt WorksetReceipt, directory string) (LocalWorksetAudit, error) {
-	out := LocalWorksetAudit{Schema: "lantai.client-workset-local-audit/v1", InputDigest: receipt.InputDigest, Files: []LocalWorksetFileAudit{}, Dependencies: []LocalWorksetDependencyAudit{}}
+	out := newLocalWorksetAudit(receipt)
 	inventory, _, _, err := comfyReceiptInventory(receipt)
 	if err != nil {
 		return out, err
 	}
+	err = withLocalWorkset(directory, func(root *os.Root) error {
+		_, err := out.auditRoot(ctx, receipt, inventory, root)
+		return err
+	})
+	if err == nil {
+		err = ctx.Err()
+	}
+	if err != nil {
+		out.Complete = false
+	}
+	return out, err
+}
+
+func withLocalWorkset(directory string, read func(*os.Root) error) error {
 	dir, err := importAbsolute(directory)
 	if err != nil {
-		return out, err
+		return err
 	}
 	root, err := openWorksetRoot(dir, false)
 	if err != nil {
-		return out, err
+		return err
 	}
-	if root != nil {
-		defer root.Close()
+	if root == nil {
+		return read(nil)
 	}
+	defer root.Close()
+	if err = read(root); err != nil {
+		return err
+	}
+	return checkWorksetRoot(dir, root)
+}
+
+// The caller owns the pinned root and rechecks its identity before returning.
+// A nil root denotes an absent working copy, never a request to create it.
+func (out *LocalWorksetAudit) auditRoot(ctx context.Context, receipt WorksetReceipt, inventory map[string]ComfyPreflightMatch, root *os.Root) (map[string]string, error) {
 	paths := make([]string, 0, len(inventory))
 	for p := range inventory {
 		paths = append(paths, p)
 	}
 	sort.Strings(paths)
-	states := map[string]string{}
+	states := make(map[string]string, len(paths))
 	for _, p := range paths {
 		if err := ctx.Err(); err != nil {
-			return out, err
+			return nil, err
 		}
 		m := inventory[p]
 		state := "missing"
 		if root != nil {
 			state = auditWorksetFile(ctx, root, p, m)
 			if err := ctx.Err(); err != nil {
-				return out, err
+				return nil, err
 			}
 		}
 		switch state {
@@ -103,17 +132,13 @@ func AuditLocalWorkset(ctx context.Context, receipt WorksetReceipt, directory st
 			out.Dependencies = append(out.Dependencies, LocalWorksetDependencyAudit{From: d.From, Requires: r, State: state})
 		}
 	}
-	if root != nil {
-		if err = checkWorksetRoot(dir, root); err != nil {
-			return out, err
-		}
-	}
-	if err = ctx.Err(); err != nil {
-		return out, err
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	out.Complete = out.VerifiedCount == len(paths)
-	return out, nil
+	return states, nil
 }
+
 func auditWorksetFile(ctx context.Context, root *os.Root, p string, m ComfyPreflightMatch) string {
 	if err := checkWorksetTarget(root, p, false); err != nil {
 		return "unsafe_or_unavailable"

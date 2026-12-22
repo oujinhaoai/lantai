@@ -72,7 +72,10 @@ func (a *adapter) localDirectory(relative string) (string, error) {
 	return path, nil
 }
 
-func (a *adapter) localTools() error {
+func (a *adapter) pinWorkspace() error {
+	if a.workspace == "" {
+		return errors.New("mcp: explicit workspace required")
+	}
 	root, e := filepath.Abs(a.workspace)
 	if e != nil {
 		return e
@@ -87,6 +90,14 @@ func (a *adapter) localTools() error {
 	}
 	a.workspace = root
 	a.workspaceIdentity = info
+	return nil
+}
+
+func (a *adapter) localTools() error {
+	if err := a.pinWorkspace(); err != nil {
+		return err
+	}
+	a.handoffTool()
 	a.metadataBatchTools()
 
 	a.dependencyTools()

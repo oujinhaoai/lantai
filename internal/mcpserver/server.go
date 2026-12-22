@@ -49,6 +49,10 @@ type adapter struct {
 	workspaceIdentity os.FileInfo
 }
 
+func newServer() *mcp.Server {
+	return mcp.NewServer(&mcp.Implementation{Name: "lantai", Version: "0.2.0"}, nil)
+}
+
 func New(ctx context.Context, c Config) (*mcp.Server, error) {
 	if c.Client == nil {
 		return nil, errors.New("mcp: REST client required")
@@ -68,7 +72,7 @@ func New(ctx context.Context, c Config) (*mcp.Server, error) {
 	if supported.APIVersion != "v1" {
 		return nil, errors.New("mcp: unsupported REST API version")
 	}
-	a := &adapter{c: c.Client, s: mcp.NewServer(&mcp.Implementation{Name: "lantai", Version: "0.2.0"}, nil), workspace: c.Workspace, instanceID: supported.InstanceID}
+	a := &adapter{c: c.Client, s: newServer(), workspace: c.Workspace, instanceID: supported.InstanceID}
 	if e = json.Unmarshal(api.OpenAPI, &a.schema); e != nil {
 		return nil, e
 	}

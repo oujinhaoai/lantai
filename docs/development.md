@@ -43,6 +43,7 @@
 | HTTPS 客户端 1 GiB 上传/下载双向中断续传 | `LANTAI_TEST_LARGE_MB=1024 go test -run TestRemoteResumableTransfer -v ./tests/integration/` |
 | 备份发布失败、原任务下载中断与恢复 | `go test -race -count=1 -run 'TestOnlineBackupResumesVerifiedPackageStage\|TestBackupDeliveryInterruptAndResume\|TestDownloadLinksCLIAndMCPToIsolatedRestore' ./internal/application ./internal/cli ./tests/integration`，见[诊断与续办](contracts/backup-clients.md#原任务的发布与下载诊断) |
 | 一镜头三份合成试音（Python 3 与真实 CLI） | `go test -count=1 -run '^TestShotAuditionCLI$' ./tests/integration`，见[隔离样例](design/production-next-slices.md#在隔离实例运行试音样例) |
+| 两镜头合成镜头板、返工与终止拒绝 | `go test -race -count=1 -run '^TestTwoShotBoardCLI$' ./tests/integration`，见[隔离样例](design/production-next-slices.md#两镜头合成镜头板) |
 | SD 只读清单、显式选入与原计划重放（macOS/Linux） | `go test -race -tags lantai_test_hooks -count=1 -run '^TestCard' ./internal/client ./tests/integration`，见[预检与正式计划](contracts/asset-import.md#先看清单再独立选入) |
 | 只读诊断数据根 | `go run ./cmd/lantai doctor -home <数据根> [-json]` |
 | 应用待执行的迁移 | `go run ./cmd/lantai migrate -home <数据根> -backup <完整备份>` |
