@@ -100,3 +100,48 @@ go test ./tests/integration -run '^TestComfyProductionReconcileAndArchive$' -cou
 ComfyUI stock 节点，检查源旧版、逐像素缩放、原入藏和重复归档，关闭测试进程。
 可额外指定 `LANTAI_RUNNER_BINARY` 为当前候选实际构建的 lantai，以子进程执行 CLI。
 不把模拟模型文件视作真实模型/GPU 证据。
+
+## 跨机制作交接对账
+
+适用于双方已明确选择的单图制作记录。命令只读取核心和原机的历史事实，在接收方保留一个私有对账文件。无远端渲染入口、文件传输、自动重派、候选入藏、任务提交、人审或发布。原机和接收方须通过自己的授权渠道交接文件。命令不会调用 ComfyUI。
+
+### 固定选择
+
+接收方准备私有 JSON。下表的字段都放在根对象。输入材料仅在各自授权范围内使用。
+
+| 字段 | 取值 |
+|---|---|
+| `project_id`、`task_id`、`task_revision`、`attempt_id`、`run_id` | 已领取的单席位 produce 任务及运行中的原 manual_cli TaskRun。使用领取后的任务修订。只支持一个 image 候选。 |
+| `node_id`、`prompt_id`、`comfy_plan_digest`、可选 `dispatch_boot_digest` | 从原机私有 `comfy.json` 分别选取 `node_id`、`prompt_id`、`plan_digest` 和原有的 `dispatch_boot_digest`。只提供这几个值。保留 UUID 和原 boot 缺失的事实。 |
+| `comfy_version`、`width`、`height`、`max_output_bytes`、可选 `expected_sha256` | 原计划软件版本和 PNG 输出约束，尺寸每边 1–2048，1 字节至 8 MiB 且不超过运行的产物预算。若已有独立预期 SHA-256，填 64 位小写 hex。 |
+| `handoff` | 完整的[第一个交接检查请求](selected-dependencies.md#工作集只读交接清单)，包含本次 completed 工作集、固定 API 图、`comfy_input_root: "input"`、适用的标准模型根、与 `node_id` 一致的 `runtime_scope_id` 和静态 `runtime_inventory`。按原生产布局，工作集每个 entry 依次对应任务输入快照的一个固定版本。 |
+
+`handoff-prepare` 重做清单审计，阻塞项必须清零。读取授权可见的固定清单并核对文件，按原 SaveImage 前缀规则重算提交图摘要。静态能力记录须在 24 小时内，设备登记须为本人同项目 active。设备登记、静态清单、原执行环境的实际能力各自独立。接收方的三个命令通过普通本人会话 GET 原实例的资源或设备、任务与 Runner 状态。逐页精确匹配运行，核对轮次、修订、输入、预期输出、当前 Attempt、fence 与恢复代次，租约到期使用服务端观察。多次读取不提供原子接受保证。只有原领域服务能最终接受交付。
+
+### 分步操作
+
+使用仓库外私有目录及未占用的输出文件。接收方先设好本人 `LANTAI_SERVER` 和 `LANTAI_SESSION`。这里 `--state` 是单独的文件，与工作副本、输入和返回目录分开。
+
+```sh
+umask 077
+lantai runner handoff-prepare --input plan.json --directory copy --state handoff.json > status-1.json
+# 在制作端单独运行。只给出收到的 status-1.json 与本机原有状态目录。
+lantai runner handoff-receipt --input status-1.json --directory "$ORIGINAL_COMFY_STATE" > receipt-1.json
+# 回到接收端。候选另需显式交接私有 returned/rendered.png，其他观察可省略 --directory。
+lantai runner handoff-reconcile --input receipt-1.json --state handoff.json --directory returned > status-2.json
+lantai runner handoff-status --state handoff.json
+```
+
+制作端从原私有日志读取精确 prompt、图、固定输入与 boot。仅原 `archive` 或 `archived` 观察可提取候选，并比对原 `run.json` 全文、软件版本、图、输入、输出及原 PNG 字节。回执只传摘要、标识和有限观察，不传原日志、会话、提示词、地址、文件名或目录。来源与登记工作区通过摘要比较。摘要用于比对，不能认证不可信发件人或证明远端执行。原 ComfyUI 记录本身没有 T05 执行权，任务与渲染的对应由操作者在首次准备时明确指定。
+
+后续观察用最新状态输出作为制作端输入，返回后仍对原文件对账。首份回执引用绑定摘要，此后引用上一份回执摘要。相同最新回执重放时重验返回字节和当前绑定，不重复写入。旧前驱、冲突内容、不同输入或 attempt、错误摘要、未通过 PNG 解码/尺寸核对均报错并保留原记录。收到候选、明确渲染错误或原 boot 变化后，不接受另一回执替换。状态文件只保留绑定和最新回执，各轮输出另行私存。
+
+| `state` | 本次可证明的范围 |
+|---|---|
+| `prepared`、`submitted`、`observed` | 已固定选择、原 prompt 提交有回音、原队列观察到该图。均不代表任务提交或执行结束。 |
+| `unresolved`、`rejected` | 响应未明、断联、历史缺失或 boot 变化保留未决。只有原明确渲染失败才显示拒绝。核心不可读时命令失败，保留原文件。 |
+| `candidate`、`stale` | 仅匹配候选显示已做 PNG 技术 QA。当前绑定失效时只保留历史，迟到回执不能提升。 |
+
+只读状态不重读 PNG，`local_output_bytes` 保持 `unknown`。仅接收端当次核验过的候选显示 `verified`。远端字节、当前制作权利及执行结果仍为 `unknown`，人审为 `unobserved`。任何未决均须查原任务、原运行与原 UUID，不换键重试。
+
+`go test -race -count=1 ./internal/client ./tests/integration -run '^Test(RenderReceiptFacts|ProductionHandoffCLI)$'` 使用本机合成实例、原设备登记和手动执行、模拟渲染服务及独立 CLI 进程，不验证实际跨机、模型、GPU 或网络交付。

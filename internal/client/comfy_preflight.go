@@ -299,12 +299,17 @@ func comfySpellingConflict(name string, index map[string]ComfyPreflightMatch, sp
 	return false
 }
 
-func comfyReceiptInventory(r WorksetReceipt) (map[string]ComfyPreflightMatch, map[string]string, string, error) {
+func (r WorksetReceipt) definition() WorksetInput {
 	var def WorksetInput
 	def.Schema, def.Entrypoints, def.Dependencies = WorksetSchema, r.Entrypoints, r.Dependencies
 	for _, e := range r.Entries {
 		def.Entries = append(def.Entries, e.WorksetEntry)
 	}
+	return def
+}
+
+func comfyReceiptInventory(r WorksetReceipt) (map[string]ComfyPreflightMatch, map[string]string, string, error) {
+	def := r.definition()
 	if r.Schema != WorksetReceiptSchema || r.State != "completed" || !r.InputDigest.Valid() {
 		return nil, nil, "", worksetInvalid("a completed fixed Workset receipt is required")
 	}

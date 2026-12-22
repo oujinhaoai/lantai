@@ -10,7 +10,8 @@ import (
 )
 
 func textRunnerCommand(ctx context.Context, c *client.Client, action string, o options) (client.Response, error) {
-	if action == "queue" || action == "nodes" || action == "status" {
+	switch action {
+	case "queue", "nodes", "status", "handoff-prepare", "handoff-reconcile", "handoff-status":
 		var result any
 		var err error
 		switch action {
@@ -20,6 +21,8 @@ func textRunnerCommand(ctx context.Context, c *client.Client, action string, o o
 			result, err = c.RunnerNodes(ctx, ids.ID(o.project), ids.ID(o.cursor), o.limit)
 		case "status":
 			result, err = c.InspectTextRunner(ctx, o.state)
+		default:
+			result, err = c.RenderHandoff(ctx, action, o.input, o.directory, o.state)
 		}
 		if err != nil {
 			return client.Response{}, err

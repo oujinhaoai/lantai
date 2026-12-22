@@ -1921,6 +1921,46 @@
       "reason": "Read-only original private ComfyUI attempt and authorized fixed input metadata; no live backend contact, dispatch, node grant or approval."
     },
     {
+      "id": "runnerHandoffPrepare",
+      "cli": [
+        "runner handoff-prepare"
+      ],
+      "mcp": [],
+      "skill": [],
+      "classification": "human_only",
+      "reason": "Binds a private workset handoff to exact authorized task, run and human device registration views. Does not dispatch."
+    },
+    {
+      "id": "runnerHandoffReceipt",
+      "cli": [
+        "runner handoff-receipt"
+      ],
+      "mcp": [],
+      "skill": [],
+      "classification": "local_only",
+      "reason": "Offline projection of an explicitly selected private ComfyUI attempt. Does not use a service session or contact a backend."
+    },
+    {
+      "id": "runnerHandoffReconcile",
+      "cli": [
+        "runner handoff-reconcile"
+      ],
+      "mcp": [],
+      "skill": [],
+      "classification": "human_only",
+      "reason": "Compares the receipt and returned bytes against the original local state and current human device and runner views. No remote writes."
+    },
+    {
+      "id": "runnerHandoffStatus",
+      "cli": [
+        "runner handoff-status"
+      ],
+      "mcp": [],
+      "skill": [],
+      "classification": "human_only",
+      "reason": "Reads the private handoff and current authorized device and runner views. Does not claim a task or approve a candidate."
+    },
+    {
       "id": "runnerNodes",
       "cli": [
         "runner nodes"

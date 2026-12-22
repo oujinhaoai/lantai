@@ -85,12 +85,16 @@ func readHandoffInput(inputFile string, workspace *os.Root) (WorksetHandoffInput
 	if err != nil || !handoffFieldNames(doc) || decodeAssetJSON(raw, &in) != nil {
 		return in, worksetInvalid("invalid or ambiguous handoff JSON")
 	}
+	return in, validateHandoffInput(in)
+}
+
+func validateHandoffInput(in WorksetHandoffInput) error {
 	if in.Workflow == "" {
 		if in.ComfyInputRoot != "" || len(in.ModelRoots) != 0 || in.RuntimeInventory != nil || in.RuntimeScopeID != "" {
-			return in, worksetInvalid("select a workflow before specifying roots or a runtime inventory")
+			return worksetInvalid("select a workflow before specifying roots or a runtime inventory")
 		}
 	} else if validateComfySelection(in.ComfyPreflightInput) != nil {
-		return in, worksetInvalid("check workflow and relative category roots")
+		return worksetInvalid("check workflow and relative category roots")
 	}
 	// A single repeated source path can otherwise expand an 8 MiB request
 	// into an arbitrarily large per-edge report.
@@ -99,9 +103,9 @@ func readHandoffInput(inputFile string, workspace *os.Root) (WorksetHandoffInput
 		edges += len(d.Requires)
 	}
 	if edges > MaxWorksetFiles {
-		return in, worksetInvalid("handoff exceeds 10000 declared dependency edges")
+		return worksetInvalid("handoff exceeds 10000 declared dependency edges")
 	}
-	return in, nil
+	return nil
 }
 
 // encoding/json folds struct keys, so an extra "SHA256" could otherwise
@@ -137,6 +141,11 @@ func InspectWorksetHandoff(ctx context.Context, inputFile, directory string, wor
 	if err != nil {
 		return out, err
 	}
+	return inspectWorksetHandoff(ctx, in, directory, workspace)
+}
+
+func inspectWorksetHandoff(ctx context.Context, in WorksetHandoffInput, directory string, workspace *os.Root) (WorksetHandoffReport, error) {
+	var out WorksetHandoffReport
 	index, spellings, instance, err := comfyReceiptInventory(in.Workset)
 	if err != nil {
 		return out, worksetInvalid("check completed receipt, input digest, fixed paths, totals and instance")

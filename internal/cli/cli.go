@@ -41,6 +41,8 @@ pull --purpose：archive_review（默认）| reference | production | generative
 受控文稿：runner text --input PLAN.json --state PRIVATE_DIRECTORY；仅显式选定单文稿任务与隔离本机 Hermes。
 中文候选检索：search candidates --project ID --mode terms|similar --query TEXT（similar 也可用 --similar-to ASSET_ID）[--tag TAG --limit 20]。
 固定 ComfyUI：runner comfy --input PLAN.json --directory ISOLATED_RUNTIME --state PRIVATE_DIRECTORY；相同参数 runner comfy-status 只读已存 attempt。
+制作交接：runner handoff-prepare --input PLAN --directory COPY --state FILE | handoff-reconcile --input RECEIPT [--directory RETURN] --state FILE | handoff-status --state FILE。
+离线回执：runner handoff-receipt --input STATUS --directory ORIGINAL_COMFY_STATE。仅核对记录，不派发。
 只读管理：runner queue/nodes --project ID [--limit 20 --cursor ID]；runner status --state PRIVATE_DIRECTORY。
 里程碑：milestone list/set/progress --project ID；set --input REQUEST --idempotency-key KEY；progress --id MILESTONE。
 扩展：plugin import/list/enablements/probe/commands（启停经 human prepare 的 extension_enable/extension_disable）；
@@ -223,6 +225,17 @@ func run(ctx context.Context, args []string) (client.Response, error) {
 	}
 	if f.NArg() != 0 {
 		return client.Response{}, usage("unexpected positional arguments")
+	}
+	if command == "runner" && action == "handoff-receipt" {
+		if o.input == "" || o.directory == "" || o.state != "" {
+			return client.Response{}, usage("runner handoff-receipt requires --input STATUS and --directory ORIGINAL_COMFY_STATE")
+		}
+		receipt, err := client.ExportRenderReceipt(o.input, o.directory)
+		if err != nil {
+			return client.Response{}, err
+		}
+		body, err := json.Marshal(receipt)
+		return client.Response{Status: 200, Body: body}, err
 	}
 	if o.server == "" {
 		return client.Response{}, usage("--server or LANTAI_SERVER is required")
